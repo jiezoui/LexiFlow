@@ -55,6 +55,23 @@ class AiConfigServiceImplTest {
     }
 
     @Test
+    void anonymousDemoReportsAvailabilityWithoutReturningServerKey() {
+        when(configAccessPolicy.isSessionOnlyVisitor()).thenReturn(true);
+        when(configStore.resolve(3L, "deepseek", null, null, null)).thenReturn(
+                new AiResolvedConfig("deepseek", "https://api.deepseek.com/v1",
+                        "server-demo-secret", "deepseek-chat", true, "SERVER_DEMO"));
+
+        var result = service.getConfig(3L);
+
+        assertEquals("deepseek", result.getActiveProvider());
+        assertEquals(true, result.getActiveConfigured());
+        assertEquals(true, result.getProviders().get(0).getConfigured());
+        assertEquals("", result.getProviders().get(0).getApiKey());
+        verify(configStore, never()).findProvider(any(), any());
+        verify(providerConfigMapper, never()).selectList(any());
+    }
+
+    @Test
     void deletingActiveCustomProviderFallsBackToDefault() {
         AiPreferenceEntity preference = AiPreferenceEntity.builder()
                 .userId(7L)

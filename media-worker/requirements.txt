@@ -1,4 +1,5 @@
 requests==2.32.5
 faster-whisper==1.2.1
 youtube-transcript-api==1.2.4
-yt-dlp==2026.8.19
+yt-dlp==2026.11.23
+yt-dlp-ejs==0.8.0

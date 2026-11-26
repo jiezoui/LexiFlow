@@ -6,6 +6,7 @@ import com.lexiflow.modules.review.dto.ReviewRatingRequest;
 import com.lexiflow.modules.review.service.ReviewService;
 import com.lexiflow.modules.review.vo.ReviewQueueCardVo;
 import com.lexiflow.modules.review.vo.ReviewResultVo;
+import com.lexiflow.modules.review.vo.ReviewScopeCountsVo;
 import com.lexiflow.modules.review.vo.TodayReviewSummaryVo;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -41,11 +42,29 @@ public class ReviewController {
     @GetMapping("/queue")
     public Result<List<ReviewQueueCardVo>> getReviewQueue(
             @Parameter(description = "本次拉取最大卡片数量 (默认 30，最大 100)", example = "30")
-            @RequestParam(name = "limit", required = false, defaultValue = "30") Integer limit
+            @RequestParam(name = "limit", required = false, defaultValue = "30") Integer limit,
+            @Parameter(description = "来源筛选: ALL, VOCAB(非词书生词), VIDEO, READING, MANUAL, WORDBOOK")
+            @RequestParam(name = "source", required = false) String source,
+            @Parameter(description = "指定生词卡片 ID 列表 (用于生词本勾选专刷)")
+            @RequestParam(name = "cardIds", required = false) List<Long> cardIds,
+            @Parameter(description = "指定媒体 ID (用于视频/播客页发起本片生词专刷)")
+            @RequestParam(name = "mediaId", required = false) String mediaId
     ) {
         Long currentUserId = UserContext.requireCurrentUserId();
-        List<ReviewQueueCardVo> queue = reviewService.getReviewQueue(currentUserId, limit);
+        List<ReviewQueueCardVo> queue = reviewService.getReviewQueue(currentUserId, limit, source, cardIds, mediaId);
         return Result.success(queue);
+    }
+
+    @Operation(
+            summary = "获取闪卡各来源待刷计数",
+            description = "按来源返回待复习与未学新词计数；传入 mediaId 时同步返回该媒体的关联生词数",
+            security = @SecurityRequirement(name = "BearerAuth")
+    )
+    @GetMapping("/scope-counts")
+    public Result<ReviewScopeCountsVo> getScopeCounts(
+            @RequestParam(name = "mediaId", required = false) String mediaId
+    ) {
+        return Result.success(reviewService.getScopeCounts(UserContext.requireCurrentUserId(), mediaId));
     }
 
     @Operation(
@@ -86,10 +105,16 @@ public class ReviewController {
     @GetMapping("/new-queue")
     public Result<List<com.lexiflow.modules.review.vo.NewWordQuizVo>> getNewWordsQueue(
             @Parameter(description = "本次研习新词数量 (默认 15，最大 50)", example = "15")
-            @RequestParam(name = "limit", required = false, defaultValue = "15") Integer limit
+            @RequestParam(name = "limit", required = false, defaultValue = "15") Integer limit,
+            @Parameter(description = "来源筛选: ALL, VOCAB(非词书生词), VIDEO, READING, MANUAL, WORDBOOK")
+            @RequestParam(name = "source", required = false) String source,
+            @Parameter(description = "指定生词卡片 ID 列表 (用于生词本勾选专刷)")
+            @RequestParam(name = "cardIds", required = false) List<Long> cardIds,
+            @Parameter(description = "指定媒体 ID (用于视频/播客页发起本片生词专刷)")
+            @RequestParam(name = "mediaId", required = false) String mediaId
     ) {
         Long currentUserId = UserContext.requireCurrentUserId();
-        List<com.lexiflow.modules.review.vo.NewWordQuizVo> list = reviewService.getNewWordsQueue(currentUserId, limit);
+        List<com.lexiflow.modules.review.vo.NewWordQuizVo> list = reviewService.getNewWordsQueue(currentUserId, limit, source, cardIds, mediaId);
         return Result.success(list);
     }
 

@@ -65,6 +65,7 @@ springdoc:
 lexiflow:
   demo:
     ai-session-only: ${LEXIFLOW_DEMO_AI_SESSION_ONLY:false}
+    deepseek-api-key: ${LEXIFLOW_DEMO_DEEPSEEK_API_KEY:}
   cors:
     allowed-origin-patterns: '${LEXIFLOW_ALLOWED_ORIGINS:http://localhost:[*],http://127.0.0.1:[*]}'
   jwt:
@@ -103,6 +104,9 @@ lexiflow:
     upload-cleanup-interval-ms: 3600000
     deleted-retention-hours: 24
     deleted-cleanup-interval-ms: 3600000
+    bilibili-sessdata: ${LEXIFLOW_BILIBILI_SESSDATA:}
+    bilibili-auto-fallback-asr: ${LEXIFLOW_BILIBILI_AUTO_FALLBACK_ASR:true}
+    stream-proxy-base-url: ${LEXIFLOW_MEDIA_STREAM_PROXY_URL:http://127.0.0.1:18765}
   translation:
     enabled: ${LEXIFLOW_TRANSLATION_ENABLED:true}
     target-language: ${LEXIFLOW_TRANSLATION_TARGET:zh-CN}
@@ -115,7 +119,7 @@ lexiflow:
       timeout-seconds: ${LEXIFLOW_LIBRETRANSLATE_TIMEOUT_SECONDS:30}
       priority: 100
     openai:
-      enabled: ${LEXIFLOW_TRANSLATION_ENABLED:${LEXIFLOW_OPENAI_TRANSLATION_ENABLED:true}}
+      enabled: ${LEXIFLOW_OPENAI_TRANSLATION_ENABLED:true}
       provider: ${LEXIFLOW_OPENAI_TRANSLATION_PROVIDER:deepseek}
       base-url: ${LEXIFLOW_OPENAI_TRANSLATION_BASE_URL:https://api.deepseek.com/v1}
       api-key: ${LEXIFLOW_TRANSLATION_API_KEY:${LEXIFLOW_OPENAI_TRANSLATION_API_KEY:}}

@@ -27,6 +27,9 @@ import { lemmatize } from "@/lib/lemmatizer"
 export interface VideoWordDrawerProps {
   word: string
   cue: MediaCue
+  mediaId?: string
+  mediaTitle?: string
+  mediaSource?: string
   onClose: () => void
   onReplayCue?: (cue: MediaCue) => void
 }
@@ -95,6 +98,9 @@ function renderHighlightedText(text: string, targetWord: string) {
 export function VideoWordDrawer({
   word,
   cue,
+  mediaId,
+  mediaTitle,
+  mediaSource,
   onClose,
   onReplayCue,
 }: VideoWordDrawerProps) {
@@ -224,6 +230,12 @@ export function VideoWordDrawer({
           source: "VIDEO",
           contextSentence: cue.sourceText,
           contextTranslation: cue.translation || "",
+          mediaId,
+          mediaTitle,
+          mediaSource,
+          cueId: cue.id,
+          startMs: cue.startMs,
+          endMs: cue.endMs,
         })
         setIsHarvested(true)
         setUserCard(newCard)

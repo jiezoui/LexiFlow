@@ -25,10 +25,17 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @Component
 @RequiredArgsConstructor
 public class SubtitleTranslationJobHandler implements AsyncJobHandler {
+
+    private static final int FIRST_SCREEN_BATCH_COUNT = 2;
+    private static final int PARALLEL_BATCH_WINDOW = 2;
 
     private final TranslationProperties properties;
     private final SubtitleTrackMapper trackMapper;
@@ -68,31 +75,102 @@ public class SubtitleTranslationJobHandler implements AsyncJobHandler {
             throw new IllegalStateException("字幕轨道没有可翻译的内容");
         }
 
-        int translatedCount = (int) allCues.stream()
-                .filter(cue -> StringUtils.hasText(cue.getTranslation()))
-                .count();
-        persistenceService.markTranslating(track, targetLanguage, percentage(translatedCount, allCues.size()));
-
+        boolean retranslate = payload.path("retranslate").asBoolean(false);
         List<SubtitleCueEntity> missing = allCues.stream()
-                .filter(cue -> !StringUtils.hasText(cue.getTranslation()))
+                .filter(cue -> retranslate
+                        ? !"USER_EDITED".equals(cue.getTranslationProvider())
+                        : !StringUtils.hasText(cue.getTranslation()))
                 .toList();
-        for (List<SubtitleCueEntity> batch : batches(missing)) {
-            List<TranslationItem> items = batch.stream()
-                    .map(cue -> new TranslationItem(cue.getId(), cue.getSourceText()))
-                    .toList();
-            RoutedTranslation translated = router.translate(items, sourceLanguage, targetLanguage, ownerUserId);
+        int translatedCount = allCues.size() - missing.size();
+        persistenceService.markTranslating(track, targetLanguage, percentage(translatedCount, allCues.size()));
+        List<List<SubtitleCueEntity>> allBatches = batches(missing);
+
+        // 首屏优先：前 2 批（约 60 句）立即顺序翻译并落库，尽快呈现开头双语字幕
+        int sequentialLead = Math.min(FIRST_SCREEN_BATCH_COUNT, allBatches.size());
+        for (int i = 0; i < sequentialLead; i++) {
+            List<SubtitleCueEntity> batch = allBatches.get(i);
+            RoutedTranslation translated = translateOneBatch(batch, sourceLanguage, targetLanguage, ownerUserId);
             translatedCount += batch.size();
-            int progress = percentage(translatedCount, allCues.size());
-            persistenceService.saveBatch(
-                    track, batch, translated.results(), targetLanguage, translated.provider(), progress
-            );
-            jobService.updateProgress(
-                    job.getId(), job.getLockedBy(), AsyncJobStage.TRANSLATING.name(), progress
-            );
+            persistBatchProgress(job, track, batch, translated, targetLanguage,
+                    percentage(translatedCount, allCues.size()));
+        }
+
+        // 剩余批次采用受控 2 路并发请求翻译接口，落库保持顺序，缩短整体等待时间
+        if (sequentialLead < allBatches.size()) {
+            List<List<SubtitleCueEntity>> tailBatches = allBatches.subList(sequentialLead, allBatches.size());
+            if (tailBatches.size() == 1) {
+                List<SubtitleCueEntity> batch = tailBatches.get(0);
+                RoutedTranslation translated = translateOneBatch(batch, sourceLanguage, targetLanguage, ownerUserId);
+                translatedCount += batch.size();
+                persistBatchProgress(job, track, batch, translated, targetLanguage,
+                        percentage(translatedCount, allCues.size()));
+            } else {
+                ExecutorService pool = Executors.newFixedThreadPool(PARALLEL_BATCH_WINDOW);
+                try {
+                    for (int offset = 0; offset < tailBatches.size(); offset += PARALLEL_BATCH_WINDOW) {
+                        int end = Math.min(offset + PARALLEL_BATCH_WINDOW, tailBatches.size());
+                        List<List<SubtitleCueEntity>> window = tailBatches.subList(offset, end);
+                        List<CompletableFuture<RoutedTranslation>> futures = window.stream()
+                                .map(batch -> CompletableFuture.supplyAsync(
+                                        () -> translateOneBatch(batch, sourceLanguage, targetLanguage, ownerUserId),
+                                        pool
+                                ))
+                                .toList();
+                        for (int idx = 0; idx < window.size(); idx++) {
+                            List<SubtitleCueEntity> batch = window.get(idx);
+                            RoutedTranslation translated = unwrapFuture(futures.get(idx));
+                            translatedCount += batch.size();
+                            persistBatchProgress(job, track, batch, translated, targetLanguage,
+                                    percentage(translatedCount, allCues.size()));
+                        }
+                    }
+                } finally {
+                    pool.shutdownNow();
+                }
+            }
         }
 
         persistenceService.markReady(track, targetLanguage);
         return "subtitle-track:" + trackId + ":translation:" + targetLanguage;
+    }
+
+    private RoutedTranslation translateOneBatch(
+            List<SubtitleCueEntity> batch,
+            String sourceLanguage,
+            String targetLanguage,
+            Long ownerUserId
+    ) {
+        List<TranslationItem> items = batch.stream()
+                .map(cue -> new TranslationItem(cue.getId(), cue.getSourceText()))
+                .toList();
+        return router.translate(items, sourceLanguage, targetLanguage, ownerUserId);
+    }
+
+    private void persistBatchProgress(
+            AsyncJobEntity job,
+            SubtitleTrackEntity track,
+            List<SubtitleCueEntity> batch,
+            RoutedTranslation translated,
+            String targetLanguage,
+            int progress
+    ) {
+        persistenceService.saveBatch(
+                track, batch, translated.results(), targetLanguage, translated.provider(), progress
+        );
+        jobService.updateProgress(
+                job.getId(), job.getLockedBy(), AsyncJobStage.TRANSLATING.name(), progress
+        );
+    }
+
+    private RoutedTranslation unwrapFuture(CompletableFuture<RoutedTranslation> future) throws Exception {
+        try {
+            return future.join();
+        } catch (CompletionException exception) {
+            if (exception.getCause() instanceof Exception cause) {
+                throw cause;
+            }
+            throw exception;
+        }
     }
 
     private List<List<SubtitleCueEntity>> batches(List<SubtitleCueEntity> cues) {

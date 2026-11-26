@@ -1,6 +1,7 @@
 "use client"
 
 import { useRouter } from "next/navigation"
+import { clearToken } from "@/lib/api-client"
 import {
   Avatar,
   AvatarFallback,
@@ -95,13 +96,22 @@ export function NavUser({
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              <DropdownMenuItem onClick={() => router.push("/sign-in")} className="cursor-pointer">
+              <DropdownMenuItem
+                onClick={() => {
+                  clearToken()
+                  router.push("/sign-in")
+                }}
+                className="cursor-pointer"
+              >
                 <UsersIcon className="size-4 mr-2" />
                 切换账号
               </DropdownMenuItem>
               <DropdownMenuItem
                 variant="destructive"
-                onClick={() => router.push("/sign-in")}
+                onClick={() => {
+                  clearToken()
+                  router.push("/sign-in")
+                }}
                 className="cursor-pointer"
               >
                 <LogOutIcon className="size-4 mr-2" />

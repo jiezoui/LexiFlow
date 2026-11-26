@@ -38,6 +38,8 @@ public class AiConfigVo {
 
     private Boolean enableSubtitleAi;
 
+    private Boolean subtitleAiAvailable;
+
     private Boolean enableFlashcardAi;
 
     @Schema(description = "各供应商配置明细")

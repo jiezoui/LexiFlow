@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -19,6 +20,57 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 
+from local_stream_proxy import (
+    DESKTOP_UA as BILIBILI_DESKTOP_UA,
+    bilibili_cookie_header,
+    download_bilibili_audio,
+    start_local_stream_proxy_in_background,
+)
+
+
+def _register_windows_runtime_paths() -> None:
+    if os.name != "nt":
+        return
+    site_packages = Path(sys.executable).resolve().parents[1] / "Lib" / "site-packages" / "nvidia"
+    extra_bins: list[Path] = []
+    if site_packages.is_dir():
+        extra_bins.extend(p for p in site_packages.glob("*/bin") if p.is_dir())
+    local_app = os.getenv("LOCALAPPDATA", "").strip()
+    if local_app:
+        winget_pkgs = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+        if winget_pkgs.is_dir():
+            extra_bins.extend(p for p in winget_pkgs.glob("Gyan.FFmpeg*/*/bin") if p.is_dir())
+    current_path = os.environ.get("PATH", "")
+    path_parts = [p for p in current_path.split(os.pathsep) if p]
+    for bin_dir in extra_bins:
+        dir_str = str(bin_dir)
+        if dir_str not in path_parts:
+            path_parts.insert(0, dir_str)
+        if hasattr(os, "add_dll_directory"):
+            try:
+                os.add_dll_directory(dir_str)
+            except OSError:
+                pass
+    os.environ["PATH"] = os.pathsep.join(path_parts)
+
+
+def _resolve_media_binary(env_name: str, default_name: str) -> str:
+    configured = os.getenv(env_name, default_name).strip() or default_name
+    found = shutil.which(configured)
+    if found:
+        return found
+    if os.name == "nt" and configured == default_name:
+        local_app = os.getenv("LOCALAPPDATA", "").strip()
+        if local_app:
+            for candidate in (Path(local_app) / "Microsoft" / "WinGet" / "Packages").glob(
+                f"Gyan.FFmpeg*/*/bin/{default_name}.exe"
+            ):
+                if candidate.is_file():
+                    return str(candidate)
+    return configured
+
+
+_register_windows_runtime_paths()
 
 logging.basicConfig(
     level=os.getenv("LEXIFLOW_WORKER_LOG_LEVEL", "INFO"),
@@ -34,25 +86,29 @@ class Config:
     worker_id: str = os.getenv(
         "LEXIFLOW_WORKER_ID", f"{socket.gethostname()}-{os.getpid()}"
     )
-    ffmpeg: str = os.getenv("LEXIFLOW_FFMPEG", "ffmpeg")
-    ffprobe: str = os.getenv("LEXIFLOW_FFPROBE", "ffprobe")
+    ffmpeg: str = _resolve_media_binary("LEXIFLOW_FFMPEG", "ffmpeg")
+    ffprobe: str = _resolve_media_binary("LEXIFLOW_FFPROBE", "ffprobe")
     whisper_model: str = os.getenv("LEXIFLOW_WHISPER_MODEL", "small")
-    whisper_device: str = os.getenv("LEXIFLOW_WHISPER_DEVICE", "cpu")
-    whisper_compute_type: str = os.getenv("LEXIFLOW_WHISPER_COMPUTE_TYPE", "int8")
+    whisper_en_model: str = os.getenv("LEXIFLOW_WHISPER_EN_MODEL", "small.en")
+    whisper_device: str = os.getenv("LEXIFLOW_WHISPER_DEVICE", "auto")
+    whisper_compute_type: str = os.getenv("LEXIFLOW_WHISPER_COMPUTE_TYPE", "auto")
     whisper_language: str | None = os.getenv("LEXIFLOW_WHISPER_LANGUAGE") or None
-    poll_seconds: float = float(os.getenv("LEXIFLOW_WORKER_POLL_SECONDS", "3"))
+    poll_seconds: float = float(os.getenv("LEXIFLOW_WORKER_POLL_SECONDS", "1.5"))
     heartbeat_seconds: float = float(
         os.getenv("LEXIFLOW_WORKER_HEARTBEAT_SECONDS", "20")
     )
     transcode_crf: int = int(os.getenv("LEXIFLOW_TRANSCODE_CRF", "23"))
     whisper_beam_size: int = int(os.getenv("LEXIFLOW_WHISPER_BEAM_SIZE", "1"))
     whisper_threads: int = int(os.getenv("LEXIFLOW_WHISPER_THREADS", "8"))
+    bilibili_sessdata: str = os.getenv("LEXIFLOW_BILIBILI_SESSDATA", "").strip()
+    bilibili_cookies_file: str = os.getenv("LEXIFLOW_BILIBILI_COOKIES_FILE", "").strip()
+    bilibili_cookies_from_browser: str = os.getenv("LEXIFLOW_BILIBILI_COOKIES_FROM_BROWSER", "").strip()
 
 
 CONFIG = Config()
 SESSION = requests.Session()
 SESSION.headers.update({"X-Worker-Token": CONFIG.token})
-_WHISPER_MODEL: Any = None
+_WHISPER_MODELS: dict[tuple[str, str, str], Any] = {}
 
 
 class NonRetryableMediaError(RuntimeError):
@@ -71,7 +127,7 @@ def api(method: str, path: str, **kwargs: Any) -> Any:
     return payload.get("data")
 
 
-def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+def run(command: list[str], *, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
     LOG.debug("running media command: %s", command[0])
     return subprocess.run(
         command,
@@ -80,6 +136,7 @@ def run(command: list[str]) -> subprocess.CompletedProcess[str]:
         encoding="utf-8",
         errors="replace",
         capture_output=True,
+        timeout=timeout,
     )
 
 
@@ -402,32 +459,88 @@ def format_mm_ss(seconds: float) -> str:
     return f"{m:02d}:{s:02d}"
 
 
-def ensure_whisper_model():
-    global _WHISPER_MODEL
-    if _WHISPER_MODEL is None:
-        from faster_whisper import WhisperModel
+def resolve_whisper_runtime(
+    device_pref: str | None = None,
+    compute_pref: str | None = None,
+) -> tuple[str, str]:
+    raw_device = (device_pref or CONFIG.whisper_device or "auto").strip().lower()
+    raw_compute = (compute_pref or CONFIG.whisper_compute_type or "auto").strip().lower()
 
-        LOG.info(
-            "loading Whisper model %s (threads=%s, beam_size=%s)",
-            CONFIG.whisper_model,
-            CONFIG.whisper_threads,
-            CONFIG.whisper_beam_size,
-        )
-        kwargs: dict[str, Any] = {
-            "device": CONFIG.whisper_device,
-            "compute_type": CONFIG.whisper_compute_type,
-        }
-        if CONFIG.whisper_device.lower() == "cpu":
-            kwargs["cpu_threads"] = CONFIG.whisper_threads
-        _WHISPER_MODEL = WhisperModel(CONFIG.whisper_model, **kwargs)
-        LOG.info("Whisper model %s is ready", CONFIG.whisper_model)
-    return _WHISPER_MODEL
+    if raw_device == "auto":
+        cuda_available = False
+        try:
+            import ctranslate2
+
+            cuda_available = int(ctranslate2.get_cuda_device_count()) > 0
+        except Exception:
+            cuda_available = False
+        device = "cuda" if cuda_available else "cpu"
+    else:
+        device = raw_device
+
+    if raw_compute == "auto":
+        compute_type = "float16" if device == "cuda" else "int8"
+    else:
+        compute_type = raw_compute
+    return device, compute_type
+
+
+def ensure_whisper_model(model_name: str | None = None):
+    selected_model = (model_name or CONFIG.whisper_model or "small").strip()
+    device, compute_type = resolve_whisper_runtime()
+    cache_key = (selected_model, device, compute_type)
+    cached = _WHISPER_MODELS.get(cache_key)
+    if cached is not None:
+        return cached
+
+    from faster_whisper import WhisperModel
+
+    LOG.info(
+        "loading Whisper model %s (device=%s, compute_type=%s, threads=%s, beam_size=%s)",
+        selected_model,
+        device,
+        compute_type,
+        CONFIG.whisper_threads,
+        CONFIG.whisper_beam_size,
+    )
+    kwargs: dict[str, Any] = {
+        "device": device,
+        "compute_type": compute_type,
+    }
+    if device == "cpu":
+        kwargs["cpu_threads"] = CONFIG.whisper_threads
+    try:
+        model = WhisperModel(selected_model, **kwargs)
+    except Exception as exc:
+        if device == "cuda":
+            LOG.warning("CUDA Whisper init failed (%s); falling back to CPU int8", exc)
+            cpu_key = (selected_model, "cpu", "int8")
+            if cpu_key in _WHISPER_MODELS:
+                return _WHISPER_MODELS[cpu_key]
+            model = WhisperModel(
+                selected_model,
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=CONFIG.whisper_threads,
+            )
+            _WHISPER_MODELS[cpu_key] = model
+            return model
+        raise
+    _WHISPER_MODELS[cache_key] = model
+    LOG.info("Whisper model %s (%s/%s) is ready", selected_model, device, compute_type)
+    return model
 
 
 def transcribe(
-    source: Path, target: Path, token_target: Path, job_id: int | None = None
+    source: Path,
+    target: Path,
+    token_target: Path,
+    job_id: int | None = None,
+    model_name: str | None = None,
+    language_hint: str | None = None,
 ) -> str:
-    model = ensure_whisper_model()
+    model = ensure_whisper_model(model_name)
+    effective_language = language_hint if language_hint is not None else CONFIG.whisper_language
     def write_segments(segments: Any, total_sec: float) -> tuple[int, list[dict[str, Any]]]:
         cue_tokens: list[dict[str, Any]] = []
         last_report_time = 0.0
@@ -470,7 +583,7 @@ def transcribe(
 
     segments, info = model.transcribe(
         str(source),
-        language=CONFIG.whisper_language,
+        language=effective_language,
         vad_filter=True,
         word_timestamps=True,
         beam_size=CONFIG.whisper_beam_size,
@@ -481,7 +594,7 @@ def transcribe(
         LOG.warning("VAD produced no speech; retrying transcription without VAD")
         fallback_segments, fallback_info = model.transcribe(
             str(source),
-            language=CONFIG.whisper_language or getattr(info, "language", None),
+            language=effective_language or getattr(info, "language", None),
             vad_filter=False,
             word_timestamps=True,
             beam_size=CONFIG.whisper_beam_size,
@@ -496,7 +609,7 @@ def transcribe(
         json.dumps(cue_tokens, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
-    return str(info.language or CONFIG.whisper_language or "en")
+    return str(info.language or effective_language or "en")
 
 
 def upload_subtitle(
@@ -701,14 +814,173 @@ def fetch_platform_transcript(
             return "", False
 
 
+def ytdlp_platform_args(
+    platform: str, bilibili_sessdata_override: str | None = None
+) -> list[str]:
+    normalized = (platform or "YOUTUBE").upper()
+    if normalized == "YOUTUBE":
+        return ["--js-runtimes", "node"] if shutil.which("node") else []
+    if normalized == "BILIBILI":
+        args: list[str] = [
+            "--proxy",
+            "",
+            "--user-agent",
+            BILIBILI_DESKTOP_UA,
+            "--add-header",
+            "Referer: https://www.bilibili.com/",
+        ]
+        effective_sessdata = (bilibili_sessdata_override or CONFIG.bilibili_sessdata or "").strip()
+        if CONFIG.bilibili_cookies_file:
+            args.extend(["--cookies", CONFIG.bilibili_cookies_file])
+        elif CONFIG.bilibili_cookies_from_browser:
+            args.extend(["--cookies-from-browser", CONFIG.bilibili_cookies_from_browser])
+        elif effective_sessdata:
+            cookie_val = (
+                effective_sessdata
+                if "SESSDATA=" in effective_sessdata
+                else f"SESSDATA={effective_sessdata}"
+            )
+            args.extend(["--add-header", f"Cookie: {cookie_val}"])
+        else:
+            cookie_val = bilibili_cookie_header(None)
+            if cookie_val:
+                args.extend(["--add-header", f"Cookie: {cookie_val}"])
+        return args
+    return []
+
+
+def resolve_bilibili_sessdata_for_media(media_id: int) -> str | None:
+    if CONFIG.bilibili_sessdata:
+        return CONFIG.bilibili_sessdata
+    try:
+        data = api("GET", f"/internal/media/{media_id}/bilibili-cookie")
+        if isinstance(data, dict):
+            val = str(data.get("sessdata") or "").strip()
+            return val or None
+    except Exception:
+        return None
+    return None
+
+
+def fetch_subtitles_via_ytdlp(
+    source_url: str,
+    platform: str,
+    task: Path,
+    target_subtitle: Path,
+    bilibili_sessdata_override: str | None = None,
+    *,
+    timeout: float | None = None,
+    direct: bool = False,
+) -> tuple[str, bool]:
+    out_tmpl = str(task / "ytdlp_sub.%(ext)s")
+    cmd = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--skip-download",
+        "--write-subs",
+        "--write-auto-subs",
+        "--sub-langs",
+        "en.*,en,ai-en",
+        "--sub-format",
+        "srt/vtt/best",
+        "--convert-subs",
+        "srt",
+        "--no-playlist",
+        *(["--proxy", ""] if direct else []),
+        *ytdlp_platform_args(platform, bilibili_sessdata_override),
+        "-o",
+        out_tmpl,
+        source_url,
+    ]
+    try:
+        if timeout is None:
+            run(cmd)
+        else:
+            run(cmd, timeout=timeout)
+    except (subprocess.SubprocessError, OSError) as exc:
+        LOG.info("yt-dlp subtitle-only probe failed for %s: %s", platform, type(exc).__name__)
+
+    candidates = sorted(
+        [*task.glob("ytdlp_sub*.srt"), *task.glob("ytdlp_sub*.vtt")],
+        key=lambda p: (0 if p.suffix == ".srt" else 1, len(p.name)),
+    )
+    for cand in candidates:
+        if cand.stat().st_size > 0:
+            target_subtitle.write_bytes(cand.read_bytes())
+            return "en", True
+    return "", False
+
+
+def generate_bilibili_companion_subtitles(source_url: str, caption_only: bool) -> bytes | None:
+    with tempfile.TemporaryDirectory(prefix="lexiflow-companion-subtitle-") as folder:
+        task = Path(folder)
+        subtitle = task / "subtitle.srt"
+        _, has_caption = fetch_subtitles_via_ytdlp(
+            source_url, "BILIBILI", task, subtitle, timeout=40, direct=True
+        )
+        if has_caption:
+            return subtitle.read_bytes()
+        if caption_only:
+            return None
+
+        run([
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            *ytdlp_platform_args("BILIBILI"),
+            "--proxy", "",
+            "--no-playlist",
+            "--max-filesize", "150M",
+            "-f", "ba",
+            "-o", str(task / "audio.%(ext)s"),
+            source_url,
+        ], timeout=180)
+        audio = next(
+            (file for file in task.glob("audio.*") if not file.name.endswith((".part", ".ytdl"))),
+            None,
+        )
+        if audio is None or not audio.stat().st_size:
+            raise RuntimeError("No Bilibili audio stream was downloaded")
+        transcribe(audio, subtitle, task / "tokens.json", model_name=CONFIG.whisper_en_model, language_hint="en")
+        return subtitle.read_bytes()
+
+
+def extract_pcm_wav(source: Path, target_wav: Path) -> None:
+    run(
+        [
+            CONFIG.ffmpeg,
+            "-y",
+            "-i",
+            str(source),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+            str(target_wav),
+        ]
+    )
+
+
 def handle_external_video(job: dict[str, Any]) -> None:
     job_id = int(job["id"])
     media_id = int(job["aggregateId"])
     payload = json.loads(job.get("payload") or "{}")
+    job_type = str(job.get("jobType") or "")
+    platform = str(
+        payload.get("platform")
+        or ("BILIBILI" if job_type == "BILIBILI_MEDIA_PROCESS" else "YOUTUBE")
+    ).upper()
     video_id = payload.get("videoId") or ""
-    source_url = (
-        payload.get("sourceUrl") or f"https://www.youtube.com/watch?v={video_id}"
+    default_url = (
+        f"https://www.bilibili.com/video/{payload.get('bvid') or video_id}"
+        if platform == "BILIBILI"
+        else f"https://www.youtube.com/watch?v={video_id}"
     )
+    source_url = payload.get("sourceUrl") or default_url
     stop_heartbeat = threading.Event()
     heartbeat = threading.Thread(
         target=heartbeat_loop, args=(job_id, stop_heartbeat), daemon=True
@@ -722,63 +994,103 @@ def handle_external_video(job: dict[str, Any]) -> None:
             srt_target = task / "platform.srt"
             token_target = task / "platform.tokens.json"
 
-            progress(job_id, "ACQUIRING_SUBTITLE", 20)
-            lang, success = fetch_platform_transcript(video_id, srt_target, token_target)
+            progress(job_id, "ACQUIRING_SUBTITLE", 15, detail="正在读取平台字幕轨道")
+            bilibili_sessdata = (
+                resolve_bilibili_sessdata_for_media(media_id) if platform == "BILIBILI" else None
+            )
+            lang, success = ("", False)
+            if platform == "YOUTUBE" and video_id:
+                lang, success = fetch_platform_transcript(video_id, srt_target, token_target)
+
+            if not success:
+                progress(job_id, "ACQUIRING_SUBTITLE", 25, detail="正在尝试免音频直取字幕")
+                lang, success = fetch_subtitles_via_ytdlp(
+                    source_url, platform, task, srt_target, bilibili_sessdata
+                )
 
             if success:
-                LOG.info(
-                    "successfully fetched platform captions for %s", video_id
-                )
-                upload_subtitle(media_id, srt_target, lang, "PLATFORM", token_target)
+                LOG.info("successfully fetched platform captions for %s %s", platform, video_id)
+                token_arg = token_target if token_target.exists() else None
+                upload_subtitle(media_id, srt_target, lang or "en", "PLATFORM", token_arg)
             else:
                 LOG.info(
-                    "no platform transcript for %s, falling back to audio recognition",
+                    "no platform transcript for %s %s, falling back to audio-only ASR",
+                    platform,
                     video_id,
                 )
-                progress(job_id, "ACQUIRING_SUBTITLE", 35)
-                audio_out_tmpl = str(task / "audio.%(ext)s")
-                ydl_cmd = [
-                    sys.executable,
-                    "-m",
-                    "yt_dlp",
-                    "--extractor-args",
-                    "youtube:player_client=android,web",
-                    "-f",
-                    "ba/b",
-                    "-x",
-                    "--audio-format",
-                    "m4a",
-                    "--no-playlist",
-                    "--max-filesize",
-                    "150M",
-                    "-o",
-                    audio_out_tmpl,
-                    source_url,
-                ]
-                run(ydl_cmd)
+                progress(job_id, "DOWNLOADING_AUDIO", 38, detail="正在拉取纯音轨准备语音识别")
+                audio_file: Path | None = None
+                if platform == "BILIBILI":
+                    try:
+                        audio_file = download_bilibili_audio(
+                            str(payload.get("bvid") or video_id),
+                            source_url,
+                            task,
+                            sessdata=bilibili_sessdata,
+                        )
+                    except Exception as exc:
+                        LOG.warning("direct Bilibili audio fetch failed, falling back to yt-dlp: %s", exc)
 
-                audio_files = list(task.glob("audio.*"))
-                if not audio_files:
-                    raise RuntimeError("video extractor failed to download audio stream")
-                audio_file = audio_files[0]
+                if audio_file is None:
+                    audio_out_tmpl = str(task / "audio.%(ext)s")
+                    ydl_cmd = [
+                        sys.executable,
+                        "-m",
+                        "yt_dlp",
+                        *ytdlp_platform_args(platform, bilibili_sessdata),
+                        "-f",
+                        "ba[ext=m4a]/ba/bestaudio/b",
+                        "--no-playlist",
+                        "--max-filesize",
+                        "150M",
+                        "-o",
+                        audio_out_tmpl,
+                        source_url,
+                    ]
+                    run(ydl_cmd)
 
-                progress(job_id, "DOWNLOADING_MODEL", 60)
-                ensure_whisper_model()
-                progress(job_id, "TRANSCRIBING", 75)
+                    audio_files = [p for p in task.glob("audio.*") if not p.name.endswith(".part")]
+                    if not audio_files:
+                        raise RuntimeError("video extractor failed to download audio stream")
+                    audio_file = audio_files[0]
+
+                progress(job_id, "DOWNLOADING_MODEL", 60, detail="正在准备 Whisper 语音识别模型")
+                ensure_whisper_model(CONFIG.whisper_en_model)
+                progress(job_id, "TRANSCRIBING", 72, detail="正在识别语音生成英文字幕")
                 asr_srt = task / "asr.srt"
                 asr_tokens = task / "asr.tokens.json"
-                detected_lang = transcribe(
-                    audio_file, asr_srt, asr_tokens, job_id=job_id
-                )
+                try:
+                    detected_lang = transcribe(
+                        audio_file,
+                        asr_srt,
+                        asr_tokens,
+                        job_id=job_id,
+                        model_name=CONFIG.whisper_en_model,
+                        language_hint="en",
+                    )
+                except NonRetryableMediaError:
+                    raise
+                except Exception as decode_exc:
+                    LOG.warning("direct audio decode failed (%s); converting to 16kHz wav", decode_exc)
+                    wav_file = task / "audio_16k.wav"
+                    extract_pcm_wav(audio_file, wav_file)
+                    detected_lang = transcribe(
+                        wav_file,
+                        asr_srt,
+                        asr_tokens,
+                        job_id=job_id,
+                        model_name=CONFIG.whisper_en_model,
+                        language_hint="en",
+                    )
                 upload_subtitle(media_id, asr_srt, detected_lang, "ASR", asr_tokens)
 
-            progress(job_id, "FINALIZING", 98)
+            progress(job_id, "FINALIZING", 98, detail="字幕入库完成")
             api(
                 "POST",
                 f"/internal/jobs/{job_id}/complete",
                 json={"workerId": CONFIG.worker_id, "resultRef": f"media:{media_id}"},
             )
-            LOG.info("completed external video job %s for media %s", job_id, media_id)
+            LOG.info("completed external video job %s for media %s (%s)", job_id, media_id, platform)
     except Exception as exc:
         LOG.exception("external video job %s failed", job_id)
         try:
@@ -877,39 +1189,49 @@ def main() -> None:
     if CONFIG.token == "change-me-in-production":
         LOG.warning("worker is using the development token; change it outside local development")
     LOG.info("media worker %s started", CONFIG.worker_id)
-    while True:
-        try:
-            jobs = claim()
-            if not jobs:
-                time.sleep(CONFIG.poll_seconds)
-                continue
-            for job in jobs:
-                job_type = job.get("jobType")
-                if job_type == "LOCAL_MEDIA_PROCESS":
-                    handle(job)
-                elif job_type == "YOUTUBE_MEDIA_PROCESS":
-                    handle_external_video(job)
-                elif job_type == "PODCAST_MEDIA_PROCESS":
-                    handle_podcast(job)
-                else:
-                    job_id = job["id"]
-                    LOG.error("rejecting unsupported media job %s of type %s", job_id, job_type)
-                    api(
-                        "POST",
-                        f"/internal/jobs/{job_id}/fail",
-                        json={
-                            "workerId": CONFIG.worker_id,
-                            "retryable": False,
-                            "error": f"unsupported media job type: {job_type}",
-                        },
-                    )
+    stream_proxy = start_local_stream_proxy_in_background(
+        platform_args_fn=ytdlp_platform_args,
+        bilibili_sessdata_fn=lambda: CONFIG.bilibili_sessdata or None,
+        bilibili_subtitles=generate_bilibili_companion_subtitles,
+    )
+    try:
+        while True:
+            try:
+                jobs = claim()
+                if not jobs:
+                    time.sleep(CONFIG.poll_seconds)
                     continue
-        except KeyboardInterrupt:
-            LOG.info("media worker stopped")
-            return
-        except Exception:
-            LOG.exception("worker polling cycle failed")
-            time.sleep(CONFIG.poll_seconds)
+                for job in jobs:
+                    job_type = job.get("jobType")
+                    if job_type == "LOCAL_MEDIA_PROCESS":
+                        handle(job)
+                    elif job_type in ("YOUTUBE_MEDIA_PROCESS", "BILIBILI_MEDIA_PROCESS", "EXTERNAL_MEDIA_PROCESS"):
+                        handle_external_video(job)
+                    elif job_type == "PODCAST_MEDIA_PROCESS":
+                        handle_podcast(job)
+                    else:
+                        job_id = job["id"]
+                        LOG.error("rejecting unsupported media job %s of type %s", job_id, job_type)
+                        api(
+                            "POST",
+                            f"/internal/jobs/{job_id}/fail",
+                            json={
+                                "workerId": CONFIG.worker_id,
+                                "retryable": False,
+                                "error": f"unsupported media job type: {job_type}",
+                            },
+                        )
+                        continue
+            except KeyboardInterrupt:
+                LOG.info("media worker stopped")
+                return
+            except Exception:
+                LOG.exception("worker polling cycle failed")
+                time.sleep(CONFIG.poll_seconds)
+    finally:
+        if stream_proxy is not None:
+            stream_proxy.shutdown()
+            stream_proxy.server_close()
 
 
 if __name__ == "__main__":

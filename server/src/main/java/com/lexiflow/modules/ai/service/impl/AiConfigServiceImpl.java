@@ -21,6 +21,7 @@ import com.lexiflow.modules.ai.vo.AiModelDetectionVo;
 import com.lexiflow.modules.ai.vo.AiProviderConfigVo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -47,6 +48,9 @@ public class AiConfigServiceImpl implements AiConfigService {
     private final AiConfigAccessPolicy configAccessPolicy;
     private final ObjectMapper objectMapper;
 
+    @Value("${lexiflow.translation.openai.enabled:true}")
+    private boolean subtitleAiTranslationEnabled = true;
+
     /** 预置供应商，顺序与前端保持一致 */
     private static final List<String> KNOWN_PROVIDERS =
             List.of("deepseek", "siliconflow", "openai", "claude", "ollama", "custom");
@@ -55,16 +59,21 @@ public class AiConfigServiceImpl implements AiConfigService {
 
     @Override
     public AiConfigVo getConfig(Long userId) {
+        boolean sessionOnlyVisitor = configAccessPolicy.isSessionOnlyVisitor();
         AiPreferenceEntity pref = configStore.findPreference(userId);
-        String activeProvider = (pref != null && StringUtils.hasText(pref.getActiveProvider()))
+        String activeProvider = sessionOnlyVisitor ? AiConfigStoreImpl.DEFAULT_PROVIDER
+                : (pref != null && StringUtils.hasText(pref.getActiveProvider()))
                 ? pref.getActiveProvider()
                 : AiConfigStoreImpl.DEFAULT_PROVIDER;
 
         List<AiProviderConfigVo> providerVos = new ArrayList<>(KNOWN_PROVIDERS.size());
         AiProviderConfigVo activeVo = null;
         for (String provider : KNOWN_PROVIDERS) {
-            AiProviderConfigEntity entity = configStore.findProvider(userId, provider);
+            AiProviderConfigEntity entity = sessionOnlyVisitor ? null : configStore.findProvider(userId, provider);
             AiProviderConfigVo vo = toVo(provider, entity);
+            if (sessionOnlyVisitor && AiConfigStoreImpl.DEFAULT_PROVIDER.equals(provider)) {
+                vo.setConfigured(configStore.resolve(userId, provider, null, null, null).configured());
+            }
             providerVos.add(vo);
             if (provider.equals(activeProvider)) {
                 activeVo = vo;
@@ -72,7 +81,7 @@ public class AiConfigServiceImpl implements AiConfigService {
         }
 
         // 已保存的自定义供应商与预置项一起返回，保证跨设备和刷新后可回显。
-        List<AiProviderConfigEntity> customProviders = providerConfigMapper.selectList(
+        List<AiProviderConfigEntity> customProviders = sessionOnlyVisitor ? List.of() : providerConfigMapper.selectList(
                 new LambdaQueryWrapper<AiProviderConfigEntity>()
                         .eq(AiProviderConfigEntity::getUserId, userId)
                         .notIn(AiProviderConfigEntity::getProvider, KNOWN_PROVIDERS)
@@ -94,6 +103,7 @@ public class AiConfigServiceImpl implements AiConfigService {
                 .enableReadingAi(pref == null || pref.getEnableReadingAi() == null || pref.getEnableReadingAi() == 1)
                 .enableStoryAi(pref == null || pref.getEnableStoryAi() == null || pref.getEnableStoryAi() == 1)
                 .enableSubtitleAi(pref == null || pref.getEnableSubtitleAi() == null || pref.getEnableSubtitleAi() == 1)
+                .subtitleAiAvailable(subtitleAiTranslationEnabled)
                 .enableFlashcardAi(pref == null || pref.getEnableFlashcardAi() == null || pref.getEnableFlashcardAi() == 1)
                 .providers(providerVos)
                 .build();

@@ -7,6 +7,7 @@ import com.lexiflow.modules.review.entity.ReviewLogEntity;
 import com.lexiflow.modules.review.vo.NewWordQuizVo;
 import com.lexiflow.modules.review.vo.ReviewQueueCardVo;
 import com.lexiflow.modules.review.vo.ReviewResultVo;
+import com.lexiflow.modules.review.vo.ReviewScopeCountsVo;
 import com.lexiflow.modules.review.vo.TodayReviewSummaryVo;
 
 import java.util.List;
@@ -20,6 +21,12 @@ public interface ReviewService extends IService<ReviewLogEntity> {
      * 获取当前研习者的今日待复习卡片任务队列
      */
     List<ReviewQueueCardVo> getReviewQueue(Long userId, Integer limit);
+
+    List<ReviewQueueCardVo> getReviewQueue(Long userId, Integer limit, String source);
+
+    List<ReviewQueueCardVo> getReviewQueue(Long userId, Integer limit, String source, List<Long> cardIds, String mediaId);
+
+    ReviewScopeCountsVo getScopeCounts(Long userId, String mediaId);
 
     /**
      * 提交单张卡片的用户评分反馈，执行 FSRS-4.5 计算并持久化调度日志与每日打卡
@@ -35,6 +42,10 @@ public interface ReviewService extends IService<ReviewLogEntity> {
      * 获取新词认知背诵选择题队列 (自动生成四选一混淆释义)
      */
     List<NewWordQuizVo> getNewWordsQueue(Long userId, Integer limit);
+
+    List<NewWordQuizVo> getNewWordsQueue(Long userId, Integer limit, String source);
+
+    List<NewWordQuizVo> getNewWordsQueue(Long userId, Integer limit, String source, List<Long> cardIds, String mediaId);
 
     /**
      * 提交新词研习结果 (记住了/不认识看详解/斩词跳过)

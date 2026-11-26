@@ -246,7 +246,11 @@ export function AiSettingsTab() {
         ...settings,
         providers: {
           ...settings.providers,
-          [activeProvider]: { ...currentProviderConfig, apiKey: "", configured: false },
+          [activeProvider]: {
+            ...currentProviderConfig,
+            apiKey: "",
+            configured: activeProvider === "deepseek" && Boolean(settings.serverDefaultConfigured),
+          },
         },
       }
       try {
@@ -342,7 +346,7 @@ export function AiSettingsTab() {
     <>
       {settings.sessionOnly && (
         <p className="mb-4 rounded-xl border border-border bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
-          演示模式：API Key 与模型设置仅保存在当前浏览器标签页，关闭标签页后清除，不会写入共享账号。
+          演示模式：可直接使用服务端提供的模型；填写自己的 API Key 后优先使用你的配置。个人配置仅保存在当前浏览器标签页，不会写入共享账号。
         </p>
       )}
       <div className="overflow-hidden rounded-xl border border-border/70 bg-card md:grid md:grid-cols-[220px_minmax(0,1fr)]">
@@ -511,10 +515,12 @@ export function AiSettingsTab() {
                   <label htmlFor="story-ai" className="text-sm">语境文章</label>
                   <Switch id="story-ai" checked={settings.enableStoryAi} onCheckedChange={(value) => setSettings((prev) => ({ ...prev, enableStoryAi: value }))} />
                 </div>
-                <div className="flex items-center justify-between gap-4">
-                  <label htmlFor="subtitle-ai" className="text-sm">账号模型字幕翻译</label>
-                  <Switch id="subtitle-ai" checked={settings.enableSubtitleAi} onCheckedChange={(value) => setSettings((prev) => ({ ...prev, enableSubtitleAi: value }))} />
-                </div>
+                {!loadingConfig && settings.subtitleAiAvailable !== false && (
+                  <div className="flex items-center justify-between gap-4">
+                    <label htmlFor="subtitle-ai" className="text-sm">账号模型字幕翻译</label>
+                    <Switch id="subtitle-ai" checked={settings.enableSubtitleAi} onCheckedChange={(value) => setSettings((prev) => ({ ...prev, enableSubtitleAi: value }))} />
+                  </div>
+                )}
               </div>
             </details>
           </div>

@@ -48,6 +48,36 @@ public class UserWordEntity {
     private String contextTranslation;
 
     /**
+     * 来源媒体公开 ID (media_item.public_id)
+     */
+    private String contextMediaId;
+
+    /**
+     * 来源媒体标题快照
+     */
+    private String contextMediaTitle;
+
+    /**
+     * 来源媒体平台/类型: LOCAL, PODCAST, BILIBILI, EXTERNAL_VIDEO
+     */
+    private String contextMediaSource;
+
+    /**
+     * 来源字幕条目 ID
+     */
+    private Long contextCueId;
+
+    /**
+     * 原声起始时间戳 (ms)
+     */
+    private Long contextStartMs;
+
+    /**
+     * 原声结束时间戳 (ms)
+     */
+    private Long contextEndMs;
+
+    /**
      * 卡片状态: 0=New, 1=Learning, 2=Review, 3=Relearning
      */
     private Integer state;

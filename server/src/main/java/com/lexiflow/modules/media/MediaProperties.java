@@ -19,4 +19,7 @@ public class MediaProperties {
     private long uploadCleanupIntervalMs = 60L * 60 * 1000;
     private int deletedRetentionHours = 24;
     private long deletedCleanupIntervalMs = 60L * 60 * 1000;
+    private String bilibiliSessdata = "";
+    private boolean bilibiliAutoFallbackAsr = true;
+    private String streamProxyBaseUrl = "http://127.0.0.1:18765";
 }

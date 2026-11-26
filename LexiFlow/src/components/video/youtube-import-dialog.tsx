@@ -115,7 +115,7 @@ export function YouTubeImportDialog({ open, onOpenChange, onSuccess }: YouTubeIm
           {!errorMessage && (
             <p className="mt-2 px-2 text-xs text-zinc-500">
               {/^BV[0-9A-Za-z]{10}$/.test(normalizeVideoInput(url)) || /(?:^|\.)bilibili\.com|b23\.tv/i.test(normalizeVideoInput(url))
-                ? "已识别 B站视频；导入后可上传 SRT/VTT 字幕进行逐句精听。"
+                ? "已识别 B站视频；导入后将自动提取平台字幕或进行音轨识别。"
                 : "支持 B站 BV 号、分享链接和已接入来源的视频链接。"}
             </p>
           )}

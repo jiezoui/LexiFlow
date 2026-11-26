@@ -26,4 +26,5 @@ tqdm==4.70.1
 typing_extensions==4.16.0
 urllib3==2.8.0
 youtube-transcript-api==1.2.4
-yt-dlp==2026.8.19
+yt-dlp==2026.11.23
+yt-dlp-ejs==0.8.0

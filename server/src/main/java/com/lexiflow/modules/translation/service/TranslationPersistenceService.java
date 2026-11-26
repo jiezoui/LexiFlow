@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -19,6 +20,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class TranslationPersistenceService {
+
+    private static final int BATCH_UPDATE_CHUNK = 100;
 
     private final SubtitleTrackMapper trackMapper;
     private final SubtitleCueMapper cueMapper;
@@ -54,6 +57,7 @@ public class TranslationPersistenceService {
         }
 
         LocalDateTime now = LocalDateTime.now();
+        List<SubtitleCueEntity> toUpdate = new ArrayList<>(cues.size());
         for (SubtitleCueEntity cue : cues) {
             TranslationResult result = byId.get(cue.getId());
             if (result == null || result.translation() == null || result.translation().isBlank()) {
@@ -63,7 +67,12 @@ public class TranslationPersistenceService {
             cue.setTranslationLang(targetLanguage);
             cue.setTranslationProvider(provider);
             cue.setUpdatedAt(now);
-            cueMapper.updateById(cue);
+            toUpdate.add(cue);
+        }
+
+        for (int i = 0; i < toUpdate.size(); i += BATCH_UPDATE_CHUNK) {
+            int end = Math.min(i + BATCH_UPDATE_CHUNK, toUpdate.size());
+            cueMapper.batchUpdateTranslations(toUpdate.subList(i, end), targetLanguage, provider, now);
         }
 
         track.setTranslationStatus(TranslationStatus.TRANSLATING.name());

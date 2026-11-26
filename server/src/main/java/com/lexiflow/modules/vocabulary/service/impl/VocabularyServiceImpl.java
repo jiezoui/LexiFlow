@@ -41,6 +41,7 @@ public class VocabularyServiceImpl extends ServiceImpl<UserWordMapper, UserWordE
     private final FsrsEngine fsrsEngine;
     private final com.lexiflow.modules.dictionary.service.EcdictService ecdictService;
     private final com.lexiflow.modules.dictionary.service.DictionaryService dictionaryService;
+    private final com.lexiflow.modules.media.service.MediaContextStreamResolver mediaContextStreamResolver;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -136,6 +137,11 @@ public class VocabularyServiceImpl extends ServiceImpl<UserWordMapper, UserWordE
             if (StringUtils.hasText(contextSentence) && !contextSentence.equals(existing.getContextSentence())) {
                 existing.setContextSentence(contextSentence);
                 existing.setContextTranslation(contextTranslation);
+                applyMediaContext(existing, request, true);
+                needUpdate = true;
+            } else if (StringUtils.hasText(request.getMediaId())
+                    && !Objects.equals(request.getMediaId().trim(), existing.getContextMediaId())) {
+                applyMediaContext(existing, request, false);
                 needUpdate = true;
             }
             if (needUpdate) {
@@ -166,6 +172,7 @@ public class VocabularyServiceImpl extends ServiceImpl<UserWordMapper, UserWordE
                 .updatedAt(now)
                 .build();
 
+        applyMediaContext(card, request, false);
         this.save(card);
 
         return toCardVo(card, dictEntry);
@@ -215,9 +222,17 @@ public class VocabularyServiceImpl extends ServiceImpl<UserWordMapper, UserWordE
         List<Long> wordIds = cardPage.getRecords().stream().map(UserWordEntity::getWordId).collect(Collectors.toList());
         List<DictEntryEntity> dictList = dictEntryMapper.selectBatchIds(wordIds);
         Map<Long, DictEntryEntity> dictMap = dictList.stream().collect(Collectors.toMap(DictEntryEntity::getId, Function.identity()));
+        Map<String, String> streamUrlMap = mediaContextStreamResolver.resolveStreamUrls(
+                userId,
+                cardPage.getRecords().stream().map(UserWordEntity::getContextMediaId).toList()
+        );
 
         List<UserWordCardVo> voList = cardPage.getRecords().stream()
-                .map(card -> toCardVo(card, dictMap.get(card.getWordId())))
+                .map(card -> toCardVo(
+                        card,
+                        dictMap.get(card.getWordId()),
+                        card.getContextMediaId() != null ? streamUrlMap.get(card.getContextMediaId()) : null
+                ))
                 .collect(Collectors.toList());
 
         Page<UserWordCardVo> resultPage = new Page<>(page, size, cardPage.getTotal());
@@ -419,7 +434,36 @@ public class VocabularyServiceImpl extends ServiceImpl<UserWordMapper, UserWordE
         }
     }
 
+    private void applyMediaContext(UserWordEntity card, AddCardRequest request, boolean clearWhenAbsent) {
+        if (StringUtils.hasText(request.getMediaId())) {
+            card.setContextMediaId(request.getMediaId().trim());
+            if (StringUtils.hasText(request.getMediaTitle())) {
+                String title = request.getMediaTitle().trim();
+                card.setContextMediaTitle(title.length() > 255 ? title.substring(0, 255) : title);
+            } else {
+                card.setContextMediaTitle(null);
+            }
+            card.setContextMediaSource(StringUtils.hasText(request.getMediaSource())
+                    ? request.getMediaSource().trim() : null);
+            card.setContextCueId(request.getCueId());
+            card.setContextStartMs(request.getStartMs());
+            card.setContextEndMs(request.getEndMs());
+        } else if (clearWhenAbsent) {
+            card.setContextMediaId(null);
+            card.setContextMediaTitle(null);
+            card.setContextMediaSource(null);
+            card.setContextCueId(null);
+            card.setContextStartMs(null);
+            card.setContextEndMs(null);
+        }
+    }
+
     private UserWordCardVo toCardVo(UserWordEntity card, DictEntryEntity entry) {
+        String streamUrl = mediaContextStreamResolver.resolveStreamUrl(card.getUserId(), card.getContextMediaId());
+        return toCardVo(card, entry, streamUrl);
+    }
+
+    private UserWordCardVo toCardVo(UserWordEntity card, DictEntryEntity entry, String contextStreamUrl) {
         double retrievability = 1.0;
         if (card.getStability() > 0 && card.getLastReview() != null) {
             long seconds = Duration.between(card.getLastReview(), LocalDateTime.now()).getSeconds();
@@ -443,6 +487,13 @@ public class VocabularyServiceImpl extends ServiceImpl<UserWordMapper, UserWordE
                 .source(card.getSource())
                 .contextSentence(card.getContextSentence())
                 .contextTranslation(card.getContextTranslation())
+                .contextMediaId(card.getContextMediaId())
+                .contextMediaTitle(card.getContextMediaTitle())
+                .contextMediaSource(card.getContextMediaSource())
+                .contextCueId(card.getContextCueId())
+                .contextStartMs(card.getContextStartMs())
+                .contextEndMs(card.getContextEndMs())
+                .contextStreamUrl(contextStreamUrl)
                 .synonyms(entry != null ? entry.getSynonyms() : null)
                 .antonyms(entry != null ? entry.getAntonyms() : null)
                 .derivatives(entry != null ? entry.getDerivatives() : null)

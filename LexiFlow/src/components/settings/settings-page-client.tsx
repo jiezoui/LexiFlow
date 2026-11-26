@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
 import {
   BellIcon,
+  CaptionsIcon,
   CheckIcon,
   LaptopIcon,
   LoaderIcon,
@@ -23,14 +24,16 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { AiSettingsTab } from "@/components/settings/ai-settings-tab"
+import { MediaSettingsTab } from "@/components/settings/media-settings-tab"
 import { GithubHeatmap } from "@/components/profile/github-heatmap"
 import { cn } from "@/lib/utils"
 
-type TabId = "profile" | "ai" | "security" | "notifications" | "appearance"
+type TabId = "profile" | "ai" | "media" | "security" | "notifications" | "appearance"
 
 const tabs = [
   { id: "profile", label: "个人资料", icon: UserIcon },
   { id: "ai", label: "模型设置", icon: SparklesIcon },
+  { id: "media", label: "媒体字幕", icon: CaptionsIcon },
   { id: "security", label: "账号安全", icon: ShieldIcon },
   { id: "notifications", label: "提醒", icon: BellIcon },
   { id: "appearance", label: "外观", icon: PaletteIcon },
@@ -213,6 +216,7 @@ export function SettingsPageClient() {
   const tabContent: Record<TabId, React.ReactNode> = {
     profile: <ProfileTab />,
     ai: <AiSettingsTab />,
+    media: <MediaSettingsTab />,
     security: <SecurityTab />,
     notifications: <NotificationsTab />,
     appearance: <AppearanceTab />,

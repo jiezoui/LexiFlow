@@ -10,6 +10,7 @@ import com.lexiflow.modules.media.dto.MediaProbeRequest;
 import com.lexiflow.modules.media.entity.MediaItemEntity;
 import com.lexiflow.modules.media.model.SubtitleSource;
 import com.lexiflow.modules.media.service.MediaWorkerService;
+import com.lexiflow.modules.media.service.UserMediaCredentialService;
 import com.lexiflow.modules.media.vo.SubtitleUploadVo;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -41,6 +42,7 @@ public class InternalMediaController {
 
     private final WorkerTokenVerifier tokenVerifier;
     private final MediaWorkerService mediaWorkerService;
+    private final UserMediaCredentialService userMediaCredentialService;
     private final MediaProperties properties;
     private final StorageProvider storageProvider;
 
@@ -114,6 +116,17 @@ public class InternalMediaController {
     ) {
         tokenVerifier.verify(token);
         return Result.success(mediaWorkerService.hasSubtitle(mediaId));
+    }
+
+    @GetMapping("/{mediaId}/bilibili-cookie")
+    public Result<java.util.Map<String, String>> bilibiliCookie(
+            @RequestHeader(value = WORKER_TOKEN_HEADER, required = false) String token,
+            @PathVariable Long mediaId
+    ) {
+        tokenVerifier.verify(token);
+        var media = mediaWorkerService.require(mediaId);
+        String sessdata = userMediaCredentialService.resolveBilibiliSessdata(media.getUserId());
+        return Result.success(java.util.Map.of("sessdata", sessdata == null ? "" : sessdata));
     }
 
     @PostMapping(value = "/{mediaId}/subtitles", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

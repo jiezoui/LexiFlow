@@ -1,0 +1,144 @@
+.stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(
+    ellipse 72% 68% at 50% 50%,
+    #090a0e 0%,
+    #030305 56%,
+    #000001 100%
+  );
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.stage:active {
+  cursor: grabbing;
+}
+
+.ambientVignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      circle at 54% 48%,
+      rgba(255, 255, 255, 0.036) 0%,
+      rgba(255, 255, 255, 0.012) 22%,
+      rgba(0, 0, 0, 0) 46%
+    ),
+    radial-gradient(
+      ellipse at 50% 50%,
+      rgba(0, 0, 0, 0) 46%,
+      rgba(0, 0, 0, 0.78) 100%
+    );
+  z-index: 1;
+}
+
+.webglCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.centerCopy {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  pointer-events: none;
+  text-align: left;
+  font-family: "EB Garamond", "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  font-weight: 400;
+  font-size: var(--center-copy-size, 32px);
+  line-height: 1.14;
+  letter-spacing: 0.005em;
+  color: rgba(245, 246, 250, 0.94);
+  text-shadow:
+    0 0 26px rgba(0, 0, 0, 0.98),
+    0 0 10px rgba(0, 0, 0, 0.92),
+    0 0 18px rgba(255, 255, 255, 0.14);
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.centerCopy span {
+  display: block;
+}
+
+.wordLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.orbitalWord {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  font-family: "EB Garamond", "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  font-weight: 400;
+  font-size: var(--orbital-word-size, 21px);
+  letter-spacing: 0.012em;
+  color: rgba(240, 242, 248, 0.92);
+  text-shadow:
+    0 0 18px rgba(0, 0, 0, 0.98),
+    0 0 8px rgba(0, 0, 0, 0.92),
+    0 0 14px rgba(255, 255, 255, 0.18);
+  white-space: nowrap;
+  transition: color 0.3s ease, text-shadow 0.3s ease;
+  will-change: transform, opacity, filter;
+  padding: 3px 5px;
+}
+
+.orbitalWord:hover,
+.orbitalWordActive {
+  color: #ffffff;
+  text-shadow:
+    0 0 22px rgba(255, 255, 255, 0.62),
+    0 0 8px rgba(255, 255, 255, 0.38);
+}
+
+.wordTooltip {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translate(-50%, 6px);
+  background: rgba(10, 11, 16, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-family: var(--font-manrope), "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(235, 238, 245, 0.9);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+
+.phonetic {
+  color: rgba(255, 255, 255, 0.48);
+  margin-right: 6px;
+}
+
+.orbitalWord:hover .wordTooltip,
+.orbitalWordActive .wordTooltip {
+  opacity: 1;
+  transform: translate(-50%, 2px);
+}

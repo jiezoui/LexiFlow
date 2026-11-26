@@ -81,9 +81,10 @@ public class SubtitleIngestionServiceImpl implements SubtitleIngestionService {
         trackMapper.insert(track);
 
         int sequence = 1;
+        List<SubtitleCueEntity> cuesToInsert = new java.util.ArrayList<>();
         if (source == SubtitleSource.PLATFORM) {
             for (SubtitleSentenceSegmenter.SentenceCue sentence : sentences) {
-                cueMapper.insert(SubtitleCueEntity.builder()
+                cuesToInsert.add(SubtitleCueEntity.builder()
                         .trackId(track.getId())
                         .sequenceNo(sequence++)
                         .startMs(sentence.startMs())
@@ -98,7 +99,7 @@ public class SubtitleIngestionServiceImpl implements SubtitleIngestionService {
         } else {
             for (ParsedSubtitleCue parsedCue : parsed.cues()) {
                 int cueSequence = sequence++;
-                cueMapper.insert(SubtitleCueEntity.builder()
+                cuesToInsert.add(SubtitleCueEntity.builder()
                         .trackId(track.getId())
                         .sequenceNo(cueSequence)
                         .startMs(parsedCue.startMs())
@@ -110,6 +111,11 @@ public class SubtitleIngestionServiceImpl implements SubtitleIngestionService {
                         .updatedAt(now)
                         .build());
             }
+        }
+        final int insertBatchSize = 500;
+        for (int i = 0; i < cuesToInsert.size(); i += insertBatchSize) {
+            int end = Math.min(i + insertBatchSize, cuesToInsert.size());
+            cueMapper.insertBatch(cuesToInsert.subList(i, end));
         }
         var media = mediaMapper.selectById(mediaItemId);
         if (media == null) {

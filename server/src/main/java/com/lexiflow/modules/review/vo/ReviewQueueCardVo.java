@@ -54,6 +54,27 @@ public class ReviewQueueCardVo {
     @Schema(description = "语境例句中文翻译快照")
     private String contextTranslation;
 
+    @Schema(description = "来源媒体公开 ID")
+    private String contextMediaId;
+
+    @Schema(description = "来源媒体标题")
+    private String contextMediaTitle;
+
+    @Schema(description = "来源媒体平台/类型")
+    private String contextMediaSource;
+
+    @Schema(description = "来源字幕条目 ID")
+    private Long contextCueId;
+
+    @Schema(description = "原声起始时间 (毫秒)")
+    private Long contextStartMs;
+
+    @Schema(description = "原声结束时间 (毫秒)")
+    private Long contextEndMs;
+
+    @Schema(description = "可直连回放的原声流地址 (仅本地音视频/播客)")
+    private String contextStreamUrl;
+
     @Schema(description = "WordNet 近义词列表 (JSON 数组)")
     private String synonyms;
 

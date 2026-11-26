@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from "react"
 import Link from "next/link"
+import { MediaContextReplay } from "@/components/review/media-context-replay"
+import { CapsuleProgressRail, type CapsuleQueueItem } from "@/components/review/capsule-progress-rail"
 import {
   SparklesIcon,
   Volume2Icon,
@@ -32,19 +34,74 @@ import {
   type ReviewQueueCard,
   type NewWordQuiz,
   type TodayReviewSummary,
+  type ReviewScopeCounts,
   parseJsonArray,
   parseIeltsUsage,
 } from "@/lib/api-client"
 import { KeystrokeCardPanel } from "@/components/practice/keystroke-card-panel"
 
 type StudyMode = "REVIEW" | "LEARN"
+type SourceFilter = "ALL" | "VOCAB" | "VIDEO" | "READING" | "WORDBOOK"
+
+const SOURCE_FILTER_OPTIONS: Array<{ id: SourceFilter; label: string }> = [
+  { id: "ALL", label: "全部来源" },
+  { id: "VOCAB", label: "个人生词本" },
+  { id: "VIDEO", label: "视频精听" },
+  { id: "READING", label: "外刊阅读" },
+  { id: "WORDBOOK", label: "词书计划" },
+]
+
+function parseInitialSourceFilter(): SourceFilter {
+  if (typeof window === "undefined") return "ALL"
+  const raw = (new URLSearchParams(window.location.search).get("source") || "").toUpperCase()
+  if (raw === "VOCAB" || raw === "VIDEO" || raw === "READING" || raw === "WORDBOOK") {
+    return raw
+  }
+  return "ALL"
+}
+
+function parseInitialCardIds(): number[] {
+  if (typeof window === "undefined") return []
+  const raw = new URLSearchParams(window.location.search).get("cardIds") || ""
+  return raw
+    .split(",")
+    .map((v) => Number(v.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0)
+}
+
+function parseInitialMediaTarget(): { mediaId: string | null; mediaTitle: string | null } {
+  if (typeof window === "undefined") return { mediaId: null, mediaTitle: null }
+  const params = new URLSearchParams(window.location.search)
+  const mediaId = params.get("mediaId")?.trim() || null
+  const mediaTitle = params.get("mediaTitle")?.trim() || null
+  return { mediaId, mediaTitle }
+}
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
 }
 
+function findNextUncompletedIndex<T extends { cardId: number }>(
+  queue: T[],
+  currentIndex: number,
+  completedIds: Set<number>,
+): number {
+  for (let i = currentIndex + 1; i < queue.length; i += 1) {
+    if (!completedIds.has(queue[i].cardId)) return i
+  }
+  for (let i = 0; i < currentIndex; i += 1) {
+    if (!completedIds.has(queue[i].cardId)) return i
+  }
+  return -1
+}
+
 export default function CardsPage() {
   const [activeMode, setActiveMode] = useState<StudyMode>("REVIEW")
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>(parseInitialSourceFilter)
+  const [targetedCardIds, setTargetedCardIds] = useState<number[]>(parseInitialCardIds)
+  const [targetedMedia, setTargetedMedia] = useState(parseInitialMediaTarget)
+  const [scopeCounts, setScopeCounts] = useState<ReviewScopeCounts | null>(null)
+  const [doneQueueCardIds, setDoneQueueCardIds] = useState<number[]>([])
 
   // 本轮会话中已完成的卡片追踪 (供学完/复习完后开启单词默写)
   const [completedReviewCards, setCompletedReviewCards] = useState<ReviewQueueCard[]>([])
@@ -162,11 +219,16 @@ export default function CardsPage() {
         setLoading(true)
         stopAllAudio()
         const targetBatchSize = customBatchSize || learnBatchSize
+        const deckTarget = {
+          cardIds: targetedCardIds.length > 0 ? targetedCardIds : undefined,
+          mediaId: targetedMedia.mediaId ?? undefined,
+        }
         const fetchPromise = Promise.all([
-          reviewApi.getQueue(30).catch(() => [] as ReviewQueueCard[]),
-          reviewApi.getNewQueue(targetBatchSize).catch(() => [] as NewWordQuiz[]),
+          reviewApi.getQueue(30, sourceFilter, deckTarget).catch(() => [] as ReviewQueueCard[]),
+          reviewApi.getNewQueue(targetBatchSize, sourceFilter, deckTarget).catch(() => [] as NewWordQuiz[]),
           reviewApi.getTodaySummary().catch(() => null),
           planApi.getTodayOverview().catch(() => null),
+          reviewApi.getScopeCounts().catch(() => null),
         ])
 
         const res = await Promise.race([fetchPromise, timeoutPromise])
@@ -177,16 +239,22 @@ export default function CardsPage() {
           return
         }
 
-        const [revCards, learnCards, summary, plan] = res
+        const [revCards, learnCards, summary, plan, counts] = res
 
         setReviewQueue(revCards || [])
         setLearnQueue(learnCards || [])
+        setScopeCounts(counts)
+        const hasTargetedScope = targetedCardIds.length > 0 || !!targetedMedia.mediaId || sourceFilter !== "ALL"
+        if (hasTargetedScope && (revCards || []).length === 0 && (learnCards || []).length > 0) {
+          setActiveMode("LEARN")
+        }
         setTodaySummary(summary)
         setStudyPlan(plan)
 
         setReviewIndex(0)
         setIsFlipped(false)
         setLearnIndex(0)
+        setDoneQueueCardIds([])
         setIsLearnGroupCompleted(false)
         resetLearnState()
       } catch (e) {
@@ -196,7 +264,7 @@ export default function CardsPage() {
         setLoading(false)
       }
     },
-    [stopAllAudio, learnBatchSize]
+    [stopAllAudio, learnBatchSize, sourceFilter, targetedCardIds, targetedMedia.mediaId]
   )
 
   useEffect(() => {
@@ -431,9 +499,12 @@ export default function CardsPage() {
         if (prev.some((c) => c.cardId === currentReviewCard.cardId)) return prev
         return [...prev, currentReviewCard]
       })
+      const nextDoneSet = new Set([...doneQueueCardIds, currentReviewCard.cardId])
+      setDoneQueueCardIds(Array.from(nextDoneSet))
 
-      if (reviewIndex + 1 < reviewQueue.length) {
-        setReviewIndex((prev) => prev + 1)
+      const nextIndex = findNextUncompletedIndex(reviewQueue, reviewIndex, nextDoneSet)
+      if (nextIndex !== -1) {
+        setReviewIndex(nextIndex)
       } else {
         await loadAllQueues()
       }
@@ -457,6 +528,13 @@ export default function CardsPage() {
     audioUs: quiz.audioUs,
     contextSentence: quiz.sampleSentence,
     contextTranslation: quiz.sampleTranslation,
+    contextMediaId: quiz.contextMediaId,
+    contextMediaTitle: quiz.contextMediaTitle,
+    contextMediaSource: quiz.contextMediaSource,
+    contextCueId: quiz.contextCueId,
+    contextStartMs: quiz.contextStartMs,
+    contextEndMs: quiz.contextEndMs,
+    contextStreamUrl: quiz.contextStreamUrl,
     source: "WORDBOOK",
     state: 0,
     stability: 0.5,
@@ -665,10 +743,13 @@ export default function CardsPage() {
         if (prev.some((c) => c.cardId === currentLearnCard.cardId)) return prev
         return [...prev, currentLearnCard]
       })
+      const nextDoneSet = new Set([...doneQueueCardIds, currentLearnCard.cardId])
+      setDoneQueueCardIds(Array.from(nextDoneSet))
       resetLearnState()
 
-      if (learnIndex + 1 < learnQueue.length) {
-        setLearnIndex((prev) => prev + 1)
+      const nextIndex = findNextUncompletedIndex(learnQueue, learnIndex, nextDoneSet)
+      if (nextIndex !== -1) {
+        setLearnIndex(nextIndex)
       } else {
         // 本组单词全部学完！进入阶段通关看板，保留两个核心模块供用户选择
         setIsLearnGroupCompleted(true)
@@ -685,7 +766,8 @@ export default function CardsPage() {
     isOptionCorrect,
     learnRewindOffset,
     learnIndex,
-    learnQueue.length,
+    learnQueue,
+    doneQueueCardIds,
     stopAllAudio,
   ])
 
@@ -771,10 +853,13 @@ export default function CardsPage() {
 
       setSessionCount((prev) => prev + 1)
       setStudyPlan((prev) => prev ? { ...prev, today: { ...prev.today, vocab: { ...prev.today.vocab, learned: prev.today.vocab.learned + 1, isCompleted: prev.today.vocab.learned + 1 >= prev.today.vocab.target } } } : null)
+      const nextDoneSet = new Set([...doneQueueCardIds, currentLearnCard.cardId])
+      setDoneQueueCardIds(Array.from(nextDoneSet))
       resetLearnState()
 
-      if (learnIndex + 1 < learnQueue.length) {
-        setLearnIndex((prev) => prev + 1)
+      const nextIndex = findNextUncompletedIndex(learnQueue, learnIndex, nextDoneSet)
+      if (nextIndex !== -1) {
+        setLearnIndex(nextIndex)
       } else {
         // 本组单词全部学完！进入阶段通关看板，保留两个核心模块供用户选择
         setIsLearnGroupCompleted(true)
@@ -790,7 +875,8 @@ export default function CardsPage() {
     currentLearnCard,
     submitting,
     learnIndex,
-    learnQueue.length,
+    learnQueue,
+    doneQueueCardIds,
     stopAllAudio,
   ])
 
@@ -1030,8 +1116,55 @@ export default function CardsPage() {
           </button>
         </div>
 
-        {/* 工具栏右侧：清空闪卡 + 自动播音开关 */}
-        <div className="flex items-center gap-2">
+        {/* 工具栏右侧：范围选择 + 清空闪卡 + 自动播音开关 */}
+        <div className="flex flex-wrap items-center gap-2">
+          {(targetedCardIds.length > 0 || targetedMedia.mediaId) ? (
+            <button
+              type="button"
+              onClick={() => {
+                setTargetedCardIds([])
+                setTargetedMedia({ mediaId: null, mediaTitle: null })
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-primary/40 bg-primary/10 px-2.5 text-xs font-semibold text-primary transition hover:bg-primary/20 cursor-pointer"
+              title="点击清除专项队列，回到全部范围"
+            >
+              <span className="max-w-36 truncate">
+                {targetedMedia.mediaId
+                  ? `专项: ${targetedMedia.mediaTitle || "当前视频"}`
+                  : `专项: 已选 ${targetedCardIds.length} 词`}
+              </span>
+              <XIcon className="size-3 shrink-0" />
+            </button>
+          ) : (
+            <select
+              aria-label="筛选闪卡来源范围"
+              value={sourceFilter}
+              onChange={(e) => {
+                if (challengeSession.active) exitChallenge()
+                setSourceFilter(e.target.value as SourceFilter)
+              }}
+              className="h-8 rounded-xl border border-border/80 bg-card/80 px-2.5 text-xs font-medium text-foreground outline-none transition hover:border-foreground/30 focus:border-foreground cursor-pointer"
+            >
+              {SOURCE_FILTER_OPTIONS.map((option) => {
+                const bucket =
+                  option.id === "ALL"
+                    ? scopeCounts?.all
+                    : option.id === "VOCAB"
+                      ? scopeCounts?.vocab
+                      : option.id === "VIDEO"
+                        ? scopeCounts?.video
+                        : option.id === "READING"
+                          ? scopeCounts?.reading
+                          : scopeCounts?.wordbook
+                return (
+                  <option key={option.id} value={option.id}>
+                    {option.label}{bucket ? ` (${bucket.totalCount})` : ""}
+                  </option>
+                )
+              })}
+            </select>
+          )}
+
           {/* 清空闪卡按键 (严格区分复习 vs 新词模式两个独立逻辑) */}
           <button
             type="button"
@@ -1067,6 +1200,39 @@ export default function CardsPage() {
           </button>
         </div>
       </div>
+
+      {!loading && !challengeSession.active && (
+        <CapsuleProgressRail
+          items={(activeMode === "REVIEW"
+            ? reviewQueue.map((c): CapsuleQueueItem => ({
+                cardId: c.cardId,
+                lemma: c.lemma,
+                pos: c.pos,
+                definitionCn: c.definitionCn,
+                source: c.source,
+                mediaTitle: c.contextMediaTitle,
+              }))
+            : learnQueue.map((q): CapsuleQueueItem => ({
+                cardId: q.cardId,
+                lemma: q.lemma,
+                pos: q.pos,
+                definitionCn: q.definitionCn,
+                mediaTitle: q.contextMediaTitle,
+              })))}
+          currentIndex={activeMode === "REVIEW" ? reviewIndex : learnIndex}
+          completedCardIds={doneQueueCardIds}
+          onJumpTo={(idx) => {
+            stopAllAudio()
+            if (activeMode === "REVIEW") {
+              setReviewIndex(idx)
+              setIsFlipped(false)
+            } else {
+              setLearnIndex(idx)
+              resetLearnState()
+            }
+          }}
+        />
+      )}
 
       {/* ── 核心工作区主体 ── */}
       {loading ? (
@@ -1361,6 +1527,15 @@ export default function CardsPage() {
                             {currentReviewCard.contextTranslation}
                           </p>
                         )}
+                        <MediaContextReplay
+                          mediaId={currentReviewCard.contextMediaId}
+                          mediaTitle={currentReviewCard.contextMediaTitle}
+                          mediaSource={currentReviewCard.contextMediaSource}
+                          startMs={currentReviewCard.contextStartMs}
+                          endMs={currentReviewCard.contextEndMs}
+                          streamUrl={currentReviewCard.contextStreamUrl}
+                          onBeforePlay={stopAllAudio}
+                        />
                       </div>
                     )}
 
@@ -1820,6 +1995,15 @@ export default function CardsPage() {
                           {displayingLearnCard.sampleTranslation}
                         </p>
                       )}
+                      <MediaContextReplay
+                        mediaId={displayingLearnCard.contextMediaId}
+                        mediaTitle={displayingLearnCard.contextMediaTitle}
+                        mediaSource={displayingLearnCard.contextMediaSource}
+                        startMs={displayingLearnCard.contextStartMs}
+                        endMs={displayingLearnCard.contextEndMs}
+                        streamUrl={displayingLearnCard.contextStreamUrl}
+                        onBeforePlay={stopAllAudio}
+                      />
                     </div>
                   )}
 

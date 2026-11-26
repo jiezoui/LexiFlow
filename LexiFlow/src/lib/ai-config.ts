@@ -119,10 +119,12 @@ export interface SingleProviderConfig {
 export interface AiSettings {
   activeProvider: AiProviderId
   sessionOnly?: boolean
+  serverDefaultConfigured?: boolean
   providers: Record<string, SingleProviderConfig>
   enableReadingAi: boolean
   enableStoryAi: boolean
   enableSubtitleAi: boolean
+  subtitleAiAvailable?: boolean
   enableFlashcardAi: boolean
   temperature: number
 }
@@ -199,6 +201,7 @@ export function getDefaultAiSettings(): AiSettings {
     enableReadingAi: true,
     enableStoryAi: true,
     enableSubtitleAi: true,
+    subtitleAiAvailable: true,
     enableFlashcardAi: true,
     temperature: 0.3,
   }
@@ -277,11 +280,14 @@ export function saveAiSettings(settings: AiSettings): void {
 export function applyServerAiConfig(account: AiAccountConfig): AiSettings {
   const settings = getDefaultAiSettings()
   settings.sessionOnly = account.sessionOnly === true
+  settings.serverDefaultConfigured = settings.sessionOnly &&
+    account.providers?.some((entry) => entry.provider === "deepseek" && entry.configured === true) === true
   settings.activeProvider = (account.activeProvider as AiProviderId) || settings.activeProvider
   settings.temperature = account.temperature ?? settings.temperature
   settings.enableReadingAi = account.enableReadingAi ?? settings.enableReadingAi
   settings.enableStoryAi = account.enableStoryAi ?? settings.enableStoryAi
   settings.enableSubtitleAi = account.enableSubtitleAi ?? settings.enableSubtitleAi
+  settings.subtitleAiAvailable = account.subtitleAiAvailable ?? true
   settings.enableFlashcardAi = account.enableFlashcardAi ?? settings.enableFlashcardAi
 
   for (const entry of account.providers ?? []) {
@@ -290,7 +296,9 @@ export function applyServerAiConfig(account: AiAccountConfig): AiSettings {
     settings.providers[pid] = {
       displayName: entry.displayName ?? settings.providers[pid]?.displayName,
       apiKey: "",
-      configured: settings.sessionOnly ? pid === "ollama" : entry.configured,
+      configured: settings.sessionOnly
+        ? pid === "ollama" || (pid === "deepseek" && settings.serverDefaultConfigured)
+        : entry.configured,
       apiHost: entry.apiHost || preset.defaultHost,
       selectedModel: entry.selectedModel || preset.defaultModel,
       customModels: entry.customModels ?? [],
@@ -300,6 +308,15 @@ export function applyServerAiConfig(account: AiAccountConfig): AiSettings {
   if (settings.sessionOnly) {
     const visitorSettings = readSessionAiSettings()
     if (visitorSettings) {
+      visitorSettings.serverDefaultConfigured = settings.serverDefaultConfigured
+      visitorSettings.subtitleAiAvailable = settings.subtitleAiAvailable
+      if (settings.subtitleAiAvailable === false) {
+        visitorSettings.enableSubtitleAi = false
+      }
+      for (const [id, config] of Object.entries(visitorSettings.providers)) {
+        config.configured = id === "ollama" || Boolean(config.apiKey) ||
+          (id === "deepseek" && settings.serverDefaultConfigured)
+      }
       saveAiSettings(visitorSettings)
       return visitorSettings
     }

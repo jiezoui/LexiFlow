@@ -30,10 +30,7 @@ export default function DashboardLayout({
               />
               <DynamicBreadcrumb />
             </div>
-            <div className="ml-auto flex items-center gap-2 pr-4">
-              <kbd className="pointer-events-none hidden h-6 select-none items-center gap-1 rounded border bg-muted px-2 font-mono text-[10px] font-medium text-muted-foreground sm:flex">
-                <span className="text-xs">⌘</span>K
-              </kbd>
+            <div className="ml-auto flex items-center pr-2">
               <ThemeToggle />
             </div>
           </header>

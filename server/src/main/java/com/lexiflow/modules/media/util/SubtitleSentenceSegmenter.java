@@ -8,6 +8,11 @@ import java.util.Set;
 /** 把平台按时长切出的字幕片段还原成可阅读、可翻译的句子。 */
 public final class SubtitleSentenceSegmenter {
 
+    private static final long PAUSE_GAP_BREAK_MS = 650L;
+    private static final int MIN_WORDS_FOR_PAUSE_BREAK = 5;
+    private static final int CLAUSE_BREAK_MIN_WORDS = 24;
+    private static final long CLAUSE_BREAK_MIN_MS = 14_000L;
+
     private static final Set<String> ABBREVIATIONS = Set.of(
             "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "vs.", "e.g.", "i.e."
     );
@@ -25,10 +30,18 @@ public final class SubtitleSentenceSegmenter {
         List<SentenceCue> sentences = new ArrayList<>();
         List<TimedWord> current = new ArrayList<>();
         StringBuilder text = new StringBuilder();
+        long previousCueEnd = -1L;
 
         for (int cueIndex = 0; cueIndex < captions.size(); cueIndex++) {
             ParsedSubtitleCue caption = captions.get(cueIndex);
             if (caption.text() == null || caption.text().isBlank()) continue;
+
+            if (previousCueEnd >= 0
+                    && caption.startMs() - previousCueEnd >= PAUSE_GAP_BREAK_MS
+                    && current.size() >= MIN_WORDS_FOR_PAUSE_BREAK) {
+                flush(sentences, current, text);
+            }
+
             String[] words = caption.text().trim().split("\\s+");
             long start = caption.startMs();
             long end = caption.endMs();
@@ -47,11 +60,14 @@ public final class SubtitleSentenceSegmenter {
                 long wordEnd = start + duration * (wordIndex + 1) / words.length;
                 current.add(new TimedWord(word, wordStart, wordEnd));
 
-                if (endsSentence(word) || current.size() >= 50
-                        || (current.get(current.size() - 1).endMs() - current.get(0).startMs() >= 22_000)) {
+                long spanMs = current.get(current.size() - 1).endMs() - current.get(0).startMs();
+                boolean clausePause = endsClause(word)
+                        && (current.size() >= CLAUSE_BREAK_MIN_WORDS || spanMs >= CLAUSE_BREAK_MIN_MS);
+                if (endsSentence(word) || clausePause || current.size() >= 50 || spanMs >= 22_000) {
                     flush(sentences, current, text);
                 }
             }
+            previousCueEnd = Math.max(previousCueEnd, caption.endMs());
         }
         flush(sentences, current, text);
         return List.copyOf(sentences);
@@ -61,6 +77,11 @@ public final class SubtitleSentenceSegmenter {
         String normalized = word.replaceAll("[\\\"'’”)]*$", "").toLowerCase(Locale.ROOT);
         if (ABBREVIATIONS.contains(normalized) || normalized.matches("(?:[a-z]\\.){2,}")) return false;
         return normalized.endsWith(".") || normalized.endsWith("!") || normalized.endsWith("?");
+    }
+
+    private static boolean endsClause(String word) {
+        String normalized = word.replaceAll("[\\\"'’”)]*$", "");
+        return normalized.endsWith(",") || normalized.endsWith(";") || normalized.endsWith("—");
     }
 
     private static void flush(List<SentenceCue> sentences, List<TimedWord> words, StringBuilder text) {

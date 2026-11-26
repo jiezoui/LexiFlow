@@ -411,12 +411,13 @@ public class AiGatewayServiceImpl implements AiGatewayService {
         String model = cfg.model();
 
         boolean isCustomQuestion = StringUtils.hasText(req.getQuestion());
+        boolean useDemoCache = !isCustomQuestion && "SERVER_DEMO".equals(cfg.source());
         String cleanWord = req.getWord() != null ? req.getWord().toLowerCase().trim() : "";
         String cleanSentence = req.getContextSentence() != null ? req.getContextSentence().trim() : "";
         String cacheKey = provider + ":" + model + ":" + cleanWord + ":" + cleanSentence;
 
         // 缓存检查：无自定义追问时，相同语境下的生词解析直接 0ms 返回历史缓存
-        if (!isCustomQuestion) {
+        if (useDemoCache) {
             CacheEntry cached = explainCache.get(cacheKey);
             if (cached != null && (System.currentTimeMillis() - cached.createdAt() < 86_400_000L)) {
                 AiExplainVo cachedVo = cached.data();
@@ -477,7 +478,7 @@ public class AiGatewayServiceImpl implements AiGatewayService {
                     AiExplainVo parsedVo = parseAiExplainContent(req.getWord(), content);
 
                     // 成功解析且非异常状态，写入本地内存缓存
-                    if (parsedVo != null && !isCustomQuestion && StringUtils.hasText(parsedVo.getContextMeaning())
+                    if (parsedVo != null && useDemoCache && StringUtils.hasText(parsedVo.getContextMeaning())
                             && !parsedVo.getContextMeaning().contains("失败")
                             && !parsedVo.getContextMeaning().contains("解析完成")
                             && !parsedVo.getContextMeaning().equals(req.getWord())) {

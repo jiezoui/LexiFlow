@@ -23,6 +23,7 @@ import {
   XIcon,
 } from "lucide-react"
 import { vocabApi, type UserWordCard, type VocabOverview, parseJsonArray, parseIeltsUsage } from "@/lib/api-client"
+import { MediaContextReplay } from "@/components/review/media-context-replay"
 
 type FilterTab = "ALL" | "DUE" | "NEW" | "LEARNING" | "MASTERED"
 
@@ -57,6 +58,27 @@ export default function VocabPage() {
   const [playingId, setPlayingId] = useState<number | null>(null)
   const [mutatingId, setMutatingId] = useState<number | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<UserWordCard | null>(null)
+  const [selectedCardIds, setSelectedCardIds] = useState<number[]>([])
+
+  const toggleCardSelect = (cardId: number) => {
+    setSelectedCardIds((prev) =>
+      prev.includes(cardId) ? prev.filter((id) => id !== cardId) : [...prev, cardId]
+    )
+  }
+
+  const allCurrentPageSelected =
+    cards.length > 0 && cards.every((card) => selectedCardIds.includes(card.id))
+
+  const toggleSelectPage = () => {
+    if (allCurrentPageSelected) {
+      const pageIds = new Set(cards.map((c) => c.id))
+      setSelectedCardIds((prev) => prev.filter((id) => !pageIds.has(id)))
+    } else {
+      const next = new Set(selectedCardIds)
+      cards.forEach((c) => next.add(c.id))
+      setSelectedCardIds(Array.from(next))
+    }
+  }
   const [isDeleting, setIsDeleting] = useState<boolean>(false)
   const [notice, setNotice] = useState<{ message: string; type: "success" | "info" } | null>(null)
 
@@ -461,6 +483,14 @@ export default function VocabPage() {
             <RefreshCwIcon className={`size-3.5 ${cardsLoading ? "animate-spin" : ""}`} />
           </button>
 
+          <Link
+            href="/cards?source=VOCAB"
+            className="h-9 px-3.5 rounded-xl bg-foreground text-background hover:opacity-90 flex items-center gap-1.5 text-xs font-semibold transition-opacity shrink-0 shadow-xs"
+          >
+            <BookOpenIcon className="size-3.5" />
+            <span>闪卡复习生词本</span>
+          </Link>
+
           <button
             onClick={handleExportCsv}
             title="导出当前生词为 CSV 表格"
@@ -582,6 +612,45 @@ export default function VocabPage() {
         </button>
       </div>
 
+      {cards.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/80 bg-card/80 px-4 py-2.5 text-xs">
+          <div className="flex items-center gap-3">
+            <label className="inline-flex items-center gap-2 font-medium text-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={allCurrentPageSelected}
+                onChange={toggleSelectPage}
+                className="size-3.5 rounded border-border accent-foreground cursor-pointer"
+              />
+              <span>全选当前页 ({cards.length})</span>
+            </label>
+            {selectedCardIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedCardIds([])}
+                className="text-muted-foreground hover:text-foreground underline underline-offset-2 cursor-pointer"
+              >
+                取消已选 ({selectedCardIds.length})
+              </button>
+            )}
+          </div>
+
+          {selectedCardIds.length > 0 ? (
+            <Link
+              href={`/cards?cardIds=${selectedCardIds.join(",")}`}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-foreground px-3 py-1.5 text-xs font-semibold text-background transition hover:opacity-90"
+            >
+              <BookOpenIcon className="size-3.5" />
+              <span>用已选 {selectedCardIds.length} 词开始闪卡</span>
+            </Link>
+          ) : (
+            <span className="text-[11px] text-muted-foreground">
+              勾选任意生词即可定向生成闪卡队列，告别“记不清在哪收藏”
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Vocab Cards List */}
       <div className="divide-y divide-border/60 rounded-3xl border border-border bg-card/85 backdrop-blur-sm overflow-hidden shadow-sm">
         {cardsLoading ? (
@@ -630,7 +699,14 @@ export default function VocabPage() {
               >
                 {/* Word Header */}
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex flex-wrap items-baseline gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      aria-label={`选择 ${card.lemma}`}
+                      checked={selectedCardIds.includes(card.id)}
+                      onChange={() => toggleCardSelect(card.id)}
+                      className="size-4 rounded border-border accent-foreground cursor-pointer shrink-0"
+                    />
                     <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight text-foreground font-mono">
                       {card.lemma}
                     </h3>
@@ -708,6 +784,15 @@ export default function VocabPage() {
                       {card.contextTranslation}
                     </p>
                   )}
+
+                  <MediaContextReplay
+                    mediaId={card.contextMediaId}
+                    mediaTitle={card.contextMediaTitle}
+                    mediaSource={card.contextMediaSource}
+                    startMs={card.contextStartMs}
+                    endMs={card.contextEndMs}
+                    streamUrl={card.contextStreamUrl}
+                  />
 
                   {(() => {
                     const syns = parseJsonArray(card.synonyms)

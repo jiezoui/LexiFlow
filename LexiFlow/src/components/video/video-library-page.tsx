@@ -53,12 +53,18 @@ function formatDuration(seconds: number | null) {
 }
 
 function MediaPoster({ media }: { media: MediaItem }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const showCover = Boolean(media.coverUrl) && failedSrc !== media.coverUrl
+
   return (
     <div className="relative size-full overflow-hidden bg-zinc-950 text-zinc-100">
-      {media.coverUrl ? (
+      {showCover && media.coverUrl ? (
         <img
           src={media.coverUrl}
           alt={media.title}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSrc(media.coverUrl)}
           className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
         />
       ) : (

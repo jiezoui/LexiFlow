@@ -223,7 +223,7 @@ export function WordLookupPopover({
       const targetSentence = (contextSentence || contextParagraph || entry?.sampleSentence || "").trim()
       const cacheKey = `${cfg.provider}:${cfg.model}:${word}:${targetSentence}`
       const cached = aiSessionCache.get(cacheKey)
-      if (cached && !getAiExplainError(cached) && cached.contextMeaning && !cached.contextMeaning.includes("解析完成")) {
+      if (!cfg.apiKey && cached && !getAiExplainError(cached) && cached.contextMeaning && !cached.contextMeaning.includes("解析完成")) {
         setAiResult(cached)
         if (cached.sentenceTranslation && !contextTrans) {
           setContextTrans(cached.sentenceTranslation.trim())
@@ -293,7 +293,7 @@ export function WordLookupPopover({
     const cacheKey = `${cfg.provider}:${cfg.model}:${word}:${targetSentence}`
 
     // 仅针对无追问的默认全量解析命中前端缓存
-    if (isDefaultQuery && aiSessionCache.has(cacheKey)) {
+    if (isDefaultQuery && !cfg.apiKey && aiSessionCache.has(cacheKey)) {
       const cached = aiSessionCache.get(cacheKey)!
       if (!getAiExplainError(cached) && cached.contextMeaning && !cached.contextMeaning.includes("解析完成")) {
         setAiResult(cached)
@@ -318,6 +318,7 @@ export function WordLookupPopover({
       setAiResult(res)
       if (
         isDefaultQuery &&
+        !cfg.apiKey &&
         res.contextMeaning &&
         !getAiExplainError(res) &&
         !res.contextMeaning.includes("解析完成") &&

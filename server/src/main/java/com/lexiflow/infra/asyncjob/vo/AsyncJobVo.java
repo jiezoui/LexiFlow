@@ -33,7 +33,7 @@ public record AsyncJobVo(
 
     private static String publicError(String error) {
         if (error == null) return null;
-        return error.matches("(?is).*(youtube|youtu\\.be|yt-dlp|command \\[).*")
+        return error.matches("(?is).*(youtube|youtu\\.be|bilibili|b23\\.tv|sessdata|cookie|yt-dlp|command \\[).*")
                 ? "媒体处理失败，请检查视频是否可访问或导入本地字幕。" : error;
     }
 }

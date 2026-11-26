@@ -29,4 +29,22 @@ public class AddCardRequest {
 
     @Schema(description = "语境例句中文翻译快照", example = "数字时代的声名往往如白驹过隙，转瞬即逝。")
     private String contextTranslation;
+
+    @Schema(description = "来源媒体公开 ID (可选)")
+    private String mediaId;
+
+    @Schema(description = "来源媒体标题 (可选)")
+    private String mediaTitle;
+
+    @Schema(description = "来源媒体类型: LOCAL, PODCAST, BILIBILI, EXTERNAL_VIDEO (可选)")
+    private String mediaSource;
+
+    @Schema(description = "来源字幕条目 ID (可选)")
+    private Long cueId;
+
+    @Schema(description = "原声起始时间 (毫秒，可选)")
+    private Long startMs;
+
+    @Schema(description = "原声结束时间 (毫秒，可选)")
+    private Long endMs;
 }

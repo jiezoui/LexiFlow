@@ -48,7 +48,7 @@ public class TranslationTaskService {
             return;
         }
         updateTrackState(track, TranslationStatus.PENDING, 0, null);
-        enqueue(track, userId, automaticKey(track));
+        enqueue(track, userId, automaticKey(track), false);
     }
 
     @Transactional
@@ -75,23 +75,26 @@ public class TranslationTaskService {
                         value(track.getTranslationProgress()), null);
                 return jobService.retry(latest.getId(), userId);
             }
-            if (status == AsyncJobStatus.SUCCEEDED
-                    && TranslationStatus.READY.name().equals(track.getTranslationStatus())) {
-                return AsyncJobVo.from(latest);
-            }
         }
 
+        boolean retranslate = TranslationStatus.READY.name().equals(track.getTranslationStatus());
         updateTrackState(track, TranslationStatus.PENDING,
-                value(track.getTranslationProgress()), null);
-        return enqueue(track, userId, automaticKey(track) + ":manual:" + PublicIdGenerator.next());
+                retranslate ? 0 : value(track.getTranslationProgress()), null);
+        return enqueue(track, userId, automaticKey(track) + ":manual:" + PublicIdGenerator.next(), retranslate);
     }
 
-    private AsyncJobVo enqueue(SubtitleTrackEntity track, Long userId, String idempotencyKey) {
+    private AsyncJobVo enqueue(
+            SubtitleTrackEntity track,
+            Long userId,
+            String idempotencyKey,
+            boolean retranslate
+    ) {
         try {
             String payload = objectMapper.writeValueAsString(Map.of(
                     "trackId", track.getId(),
                     "sourceLanguage", track.getLanguage(),
-                    "targetLanguage", properties.getTargetLanguage()
+                    "targetLanguage", properties.getTargetLanguage(),
+                    "retranslate", retranslate
             ));
             return jobService.enqueue(new AsyncJobCommand(
                     userId,

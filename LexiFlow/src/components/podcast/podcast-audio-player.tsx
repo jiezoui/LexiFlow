@@ -94,7 +94,16 @@ export const PodcastAudioPlayer = forwardRef<MediaPlayerHandle, PodcastAudioPlay
       syncTime()
       if (autoplay) void player.play()
     },
+    play: () => {
+      void playerRef.current?.play()
+    },
     pause: () => playerRef.current?.pause(),
+    togglePlay: () => {
+      const player = playerRef.current
+      if (!player) return
+      if (player.paused) void player.play()
+      else player.pause()
+    },
   }), [syncTime])
 
   const togglePlayback = () => {

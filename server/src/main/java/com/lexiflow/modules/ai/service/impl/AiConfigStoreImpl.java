@@ -10,6 +10,7 @@ import com.lexiflow.modules.ai.service.AiConfigStore;
 import com.lexiflow.modules.ai.service.AiConfigAccessPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -24,6 +25,9 @@ public class AiConfigStoreImpl implements AiConfigStore {
     private final AiProviderConfigMapper providerConfigMapper;
     private final AiPreferenceMapper preferenceMapper;
     private final AiConfigAccessPolicy configAccessPolicy;
+
+    @Value("${lexiflow.demo.deepseek-api-key:}")
+    private String demoDeepSeekApiKey;
 
     public static final String DEFAULT_PROVIDER = "deepseek";
 
@@ -60,8 +64,12 @@ public class AiConfigStoreImpl implements AiConfigStore {
                 stored != null ? stored.getApiHost() : null,
                 defaultHostFor(finalProvider));
 
+        String serverDemoKey = configAccessPolicy.isSessionOnlyVisitor() && DEFAULT_PROVIDER.equals(finalProvider)
+                ? demoDeepSeekApiKey : null;
+
         String finalKey = firstText(apiKey,
                 stored != null ? stored.getApiKey() : null,
+                serverDemoKey,
                 "ollama".equals(finalProvider) ? "ollama" : null);
 
         String finalModel = firstText(model,
@@ -73,6 +81,8 @@ public class AiConfigStoreImpl implements AiConfigStore {
             source = "REQUEST";
         } else if (stored != null && StringUtils.hasText(stored.getApiKey())) {
             source = "ACCOUNT";
+        } else if (StringUtils.hasText(serverDemoKey)) {
+            source = "SERVER_DEMO";
         } else if ("ollama".equals(finalProvider)) {
             source = "REQUEST";
         } else {

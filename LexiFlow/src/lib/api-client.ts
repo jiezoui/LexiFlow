@@ -99,6 +99,7 @@ export interface MediaCue {
   sourceText: string
   translation: string | null
   translationLang: string | null
+  translationProvider?: string | null
   tokens: string | null
 }
 
@@ -116,6 +117,38 @@ export interface MediaAsyncJob {
   stage: string
   progress: number
   lastError: string | null
+}
+
+export interface BilibiliCredentialStatus {
+  configured: boolean
+  hasServerDefault: boolean
+  maskedTail: string | null
+  updatedAt: string | null
+}
+
+export interface BilibiliPageItem {
+  page: number
+  cid: number
+  partTitle: string
+  durationSeconds: number | null
+}
+
+export interface DownloadRouteDescriptor {
+  mediaId: string
+  bvid: string
+  activePage: number
+  canonicalUrl: string
+  rawTitle: string
+  cleanTitle: string
+  creator: string | null
+  suggestedFileName: string
+  pages: BilibiliPageItem[]
+  rpcTemplate: {
+    protocol: string
+    targetUrl: string
+    suggestedOut: string
+    referer: string
+  }
 }
 
 export interface PodcastFeed {
@@ -163,6 +196,13 @@ export interface DictEntry {
   frequencyRank: number
   sampleSentence: string
   sampleTranslation: string
+  contextMediaId?: string | null
+  contextMediaTitle?: string | null
+  contextMediaSource?: string | null
+  contextCueId?: number | null
+  contextStartMs?: number | null
+  contextEndMs?: number | null
+  contextStreamUrl?: string | null
   synonyms?: string | null
   antonyms?: string | null
   derivatives?: string | null
@@ -197,6 +237,13 @@ export interface WordbookItem {
   audioUs: string
   sampleSentence: string
   sampleTranslation: string
+  contextMediaId?: string | null
+  contextMediaTitle?: string | null
+  contextMediaSource?: string | null
+  contextCueId?: number | null
+  contextStartMs?: number | null
+  contextEndMs?: number | null
+  contextStreamUrl?: string | null
   synonyms?: string | null
   antonyms?: string | null
   derivatives?: string | null
@@ -259,6 +306,13 @@ export interface UserWordCard {
   source: string
   contextSentence: string
   contextTranslation: string
+  contextMediaId?: string | null
+  contextMediaTitle?: string | null
+  contextMediaSource?: string | null
+  contextCueId?: number | null
+  contextStartMs?: number | null
+  contextEndMs?: number | null
+  contextStreamUrl?: string | null
   synonyms?: string | null
   antonyms?: string | null
   derivatives?: string | null
@@ -300,6 +354,13 @@ export interface ReviewQueueCard {
   source: string
   contextSentence: string
   contextTranslation: string
+  contextMediaId?: string | null
+  contextMediaTitle?: string | null
+  contextMediaSource?: string | null
+  contextCueId?: number | null
+  contextStartMs?: number | null
+  contextEndMs?: number | null
+  contextStreamUrl?: string | null
   synonyms?: string | null
   antonyms?: string | null
   derivatives?: string | null
@@ -331,6 +392,13 @@ export interface NewWordQuiz {
   tags: string
   sampleSentence: string
   sampleTranslation: string
+  contextMediaId?: string | null
+  contextMediaTitle?: string | null
+  contextMediaSource?: string | null
+  contextCueId?: number | null
+  contextStartMs?: number | null
+  contextEndMs?: number | null
+  contextStreamUrl?: string | null
   synonyms?: string | null
   antonyms?: string | null
   derivatives?: string | null
@@ -399,6 +467,21 @@ export function parseIeltsUsage(value?: string | null): IeltsUsage | null {
   }
 
   return { label: "IELTS", scene: source }
+}
+
+export interface ReviewScopeBucket {
+  reviewCount: number
+  newCount: number
+  totalCount: number
+}
+
+export interface ReviewScopeCounts {
+  all: ReviewScopeBucket
+  vocab: ReviewScopeBucket
+  video: ReviewScopeBucket
+  reading: ReviewScopeBucket
+  wordbook: ReviewScopeBucket
+  mediaCount?: number | null
 }
 
 export interface ReviewResult {
@@ -811,6 +894,12 @@ export const vocabApi = {
     wordbookId?: number
     contextSentence?: string
     contextTranslation?: string
+    mediaId?: string
+    mediaTitle?: string
+    mediaSource?: string
+    cueId?: number
+    startMs?: number
+    endMs?: number
   }) =>
     request<UserWordCard>("/api/vocab/cards", {
       method: "POST",
@@ -862,8 +951,17 @@ export const vocabApi = {
 
 // 05. 间隔复习调度核心 API (FSRS-4.5)
 export const reviewApi = {
-  getQueue: (limit = 30) =>
-    request<ReviewQueueCard[]>(`/api/review/queue?limit=${limit}`),
+  getScopeCounts: (mediaId?: string) => {
+    const query = mediaId ? `?mediaId=${encodeURIComponent(mediaId)}` : ""
+    return request<ReviewScopeCounts>(`/api/review/scope-counts${query}`)
+  },
+  getQueue: (limit = 30, source?: string, options?: { cardIds?: number[]; mediaId?: string }) => {
+    const query = new URLSearchParams({ limit: String(limit) })
+    if (source && source !== "ALL") query.set("source", source)
+    if (options?.cardIds && options.cardIds.length > 0) query.set("cardIds", options.cardIds.join(","))
+    if (options?.mediaId) query.set("mediaId", options.mediaId)
+    return request<ReviewQueueCard[]>(`/api/review/queue?${query.toString()}`)
+  },
   submitRating: (data: { cardId: number; rating: 1 | 2 | 3 | 4; reviewDurationMs?: number }) =>
     request<ReviewResult>("/api/review/rating", {
       method: "POST",
@@ -871,8 +969,13 @@ export const reviewApi = {
     }),
   getTodaySummary: () =>
     request<TodayReviewSummary>("/api/review/today-summary"),
-  getNewQueue: (limit = 15) =>
-    request<NewWordQuiz[]>(`/api/review/new-queue?limit=${limit}`),
+  getNewQueue: (limit = 15, source?: string, options?: { cardIds?: number[]; mediaId?: string }) => {
+    const query = new URLSearchParams({ limit: String(limit) })
+    if (source && source !== "ALL") query.set("source", source)
+    if (options?.cardIds && options.cardIds.length > 0) query.set("cardIds", options.cardIds.join(","))
+    if (options?.mediaId) query.set("mediaId", options.mediaId)
+    return request<NewWordQuiz[]>(`/api/review/new-queue?${query.toString()}`)
+  },
   submitNewWord: (data: { cardId: number; action: "LEARNED" | "AGAIN" | "KNOWN"; durationMs?: number }) =>
     request<{ cardId: number; action: string; message: string }>("/api/review/new-word-submit", {
       method: "POST",
@@ -964,6 +1067,8 @@ export const mediaApi = {
   list: async () => (await request<MediaItem[]>("/api/media")).map(normalizeMediaSource),
   detail: async (mediaId: string) =>
     normalizeMediaSource(await request<MediaItem>(`/api/media/${encodeURIComponent(mediaId)}`)),
+  streamUrls: (mediaId: string) =>
+    request<{ hlsUrl: string; playUrl: string }>(`/api/media/${encodeURIComponent(mediaId)}/stream-urls`),
   cues: (mediaId: string) =>
     request<MediaCue[]>(`/api/media/${encodeURIComponent(mediaId)}/cues`),
   cueTranslations: (mediaId: string) =>
@@ -972,10 +1077,72 @@ export const mediaApi = {
     request<MediaAsyncJob>(`/api/media/${encodeURIComponent(mediaId)}/translation`, {
       method: "POST",
     }),
+  updateCueTranslation: (mediaId: string, cueId: number, translation: string, syncToVocab = true) =>
+    request<MediaCueTranslation>(
+      `/api/media/${encodeURIComponent(mediaId)}/cues/${cueId}/translation`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ translation, syncToVocab }),
+      }
+    ),
+  getBilibiliCredential: () =>
+    request<BilibiliCredentialStatus>("/api/media/credentials/bilibili"),
+  saveBilibiliCredential: (sessdata: string) =>
+    request<BilibiliCredentialStatus>("/api/media/credentials/bilibili", {
+      method: "PUT",
+      body: JSON.stringify({ sessdata }),
+    }),
+  deleteBilibiliCredential: () =>
+    request<BilibiliCredentialStatus>("/api/media/credentials/bilibili", {
+      method: "DELETE",
+    }),
   reprocess: (mediaId: string) =>
     request<MediaAsyncJob>(`/api/media/${encodeURIComponent(mediaId)}/reprocess`, {
       method: "POST",
     }),
+  jobs: (mediaId: string) =>
+    request<MediaAsyncJob[]>(`/api/media/${encodeURIComponent(mediaId)}/jobs`),
+  subscribeJobEvents: async (
+    jobId: number,
+    onJob: (job: MediaAsyncJob) => void,
+    signal?: AbortSignal
+  ) => {
+    const token = getToken()
+    const res = await fetch(`/api/jobs/${jobId}/events`, {
+      method: "GET",
+      headers: {
+        Accept: "text/event-stream",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      signal,
+    })
+    if (!res.ok || !res.body) {
+      throw new Error(`SSE 连接失败 (${res.status})`)
+    }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split(/\r?\n\r?\n/)
+      buffer = blocks.pop() ?? ""
+      for (const block of blocks) {
+        const dataLines = block
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+        if (dataLines.length === 0) continue
+        try {
+          const parsed = JSON.parse(dataLines.join("\n")) as MediaAsyncJob
+          onJob(parsed)
+        } catch {
+          // Ignore malformed keep-alive frames
+        }
+      }
+    }
+  },
   delete: (mediaId: string) =>
     request<void>(`/api/media/${encodeURIComponent(mediaId)}`, { method: "DELETE" }),
   importExternal: async (url: string) =>
@@ -987,6 +1154,12 @@ export const mediaApi = {
     normalizeMediaSource(await request<MediaItem>(`/api/media/${encodeURIComponent(mediaId)}/platform-subtitles`, {
       method: "POST",
     }, 35000)),
+  getDownloadRoute: (mediaId: string, page?: number) => {
+    const query = page && page > 0 ? `?page=${page}` : ""
+    return request<DownloadRouteDescriptor>(
+      `/api/media/${encodeURIComponent(mediaId)}/download-route${query}`,
+    )
+  },
   uploadSubtitle: (mediaId: string, file: File, language = "en") => {
     const body = new FormData()
     body.append("file", file)
@@ -1116,6 +1289,7 @@ export interface AiAccountConfig {
   enableReadingAi: boolean
   enableStoryAi: boolean
   enableSubtitleAi: boolean
+  subtitleAiAvailable?: boolean
   enableFlashcardAi: boolean
   providers: AiProviderConfigEntry[]
 }

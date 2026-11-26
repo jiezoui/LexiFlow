@@ -2,6 +2,7 @@ package com.lexiflow.modules.media.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lexiflow.common.exception.BusinessException;
+import com.lexiflow.modules.media.MediaProperties;
 import com.lexiflow.modules.media.util.SubtitleParser;
 import org.junit.jupiter.api.Test;
 
@@ -30,5 +31,14 @@ class BilibiliSubtitleServiceTest {
     void rejectsMissingPlatformCues() throws Exception {
         assertThrows(BusinessException.class,
                 () -> BilibiliSubtitleService.toSrt(mapper.readTree("{\"body\":[]}")));
+    }
+
+    @Test
+    void rejectsInvalidBvidOrPageBeforeRemoteCalls() {
+        MediaProperties properties = new MediaProperties();
+        properties.setBilibiliSessdata("test-sessdata");
+        BilibiliSubtitleService service = new BilibiliSubtitleService(mapper, properties);
+        assertThrows(BusinessException.class, () -> service.fetchPlatformSubtitle("invalid", 1));
+        assertThrows(BusinessException.class, () -> service.fetchPlatformSubtitle("BV15b411L7M4", 0));
     }
 }

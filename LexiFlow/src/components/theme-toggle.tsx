@@ -1,58 +1,27 @@
 "use client"
 
-import { useTheme } from "next-themes"
 import { useSyncExternalStore } from "react"
-import { Button } from "@/components/ui/button"
+import { useTheme } from "next-themes"
+import { PixelToggle } from "@/components/leibox/pixel-toggle/PixelToggle"
 
-const emptySubscribe = () => () => {}
-const useIsMounted = () =>
-  useSyncExternalStore(emptySubscribe, () => true, () => false)
-
-function ContrastIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-    >
-      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
-      <path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" />
-      <path d="M12 3l0 18" />
-      <path d="M12 9l4.65 -4.65" />
-      <path d="M12 14.3l7.37 -7.37" />
-      <path d="M12 19.6l8.85 -8.85" />
-    </svg>
-  )
-}
+const subscribeToMount = () => () => {}
+const toggleSize = "h-[46px] w-[50px] shrink-0"
 
 export function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme()
-  const mounted = useIsMounted()
+  const mounted = useSyncExternalStore(subscribeToMount, () => true, () => false)
 
-  if (!mounted) {
-    return (
-      <Button variant="ghost" size="icon" className="size-8 rounded-full">
-        <span className="sr-only">Toggle theme</span>
-      </Button>
-    )
-  }
+  if (!mounted || !resolvedTheme) return <div className={toggleSize} aria-hidden="true" />
 
   return (
-    <Button
-      variant="ghost"
-      size="icon"
-      className="size-8 rounded-full"
-      onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-    >
-      <ContrastIcon className="size-[18px]" />
-      <span className="sr-only">Toggle theme</span>
-    </Button>
+    <PixelToggle
+      className={toggleSize}
+      options={{
+        checked: resolvedTheme !== "dark",
+        onCheckedChange: (isDay) => setTheme(isDay ? "light" : "dark"),
+        embedded: true,
+        stationary: true,
+      }}
+    />
   )
 }

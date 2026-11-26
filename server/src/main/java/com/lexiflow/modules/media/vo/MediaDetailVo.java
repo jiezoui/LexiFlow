@@ -61,12 +61,13 @@ public record MediaDetailVo(
         if (streamToken != null && url != null && url.startsWith("/api/media/")) {
             url += "?access=" + streamToken;
         }
+        String coverUrl = publicCoverUrl(media, streamToken);
         String subtitleStatus = track == null ? "PENDING" : track.getStatus();
         String translationStatus = track == null || track.getTranslationStatus() == null
                 ? TranslationStatus.DISABLED.name() : track.getTranslationStatus();
         return new MediaDetailVo(
                 media.getPublicId(), media.getTitle(), media.getCreator(), publicPlatform(media.getPlatform()), media.getSourceUrl(),
-                media.getCoverUrl(), media.getDurationMs() == null ? null : media.getDurationMs() / 1000,
+                coverUrl, media.getDurationMs() == null ? null : media.getDurationMs() / 1000,
                 media.getWidth(), media.getHeight(), media.getCefrLevel(), media.getWpm(),
                 media.getStatus(), media.getProcessingStage(), processingProgress, processingDetail,
                 subtitleStatus, translationStatus,
@@ -80,10 +81,23 @@ public record MediaDetailVo(
         );
     }
 
+    public static boolean isProxiedCoverUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) return false;
+        String lower = rawUrl.trim().toLowerCase(java.util.Locale.ROOT);
+        return lower.contains(".hdslb.com/") || lower.contains("//hdslb.com/");
+    }
+
+    private static String publicCoverUrl(MediaItemEntity media, String streamToken) {
+        String raw = media.getCoverUrl();
+        if (!isProxiedCoverUrl(raw)) return raw;
+        String base = "/api/media/" + media.getPublicId() + "/cover";
+        return streamToken != null ? base + "?access=" + streamToken : base;
+    }
+
     private static String publicError(String error) {
         if (error == null) return null;
         String normalized = error.toLowerCase(java.util.Locale.ROOT);
-        if (normalized.contains("youtube") || normalized.contains("youtu.be")
+        if (normalized.contains("youtube") || normalized.contains("youtu.be") || normalized.contains("bilibili") || normalized.contains("b23.tv") || normalized.contains("sessdata") || normalized.contains("cookie")
                 || normalized.contains("yt-dlp") || normalized.contains("command ['")) {
             return "未能获取字幕，请检查视频是否可访问，或导入本地字幕。";
         }

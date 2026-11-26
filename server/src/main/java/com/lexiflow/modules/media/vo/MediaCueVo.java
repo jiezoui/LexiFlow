@@ -10,10 +10,20 @@ public record MediaCueVo(
         String sourceText,
         String translation,
         String translationLang,
+        String translationProvider,
         String tokens
 ) {
     public static MediaCueVo from(SubtitleCueEntity cue) {
-        return new MediaCueVo(cue.getId(), cue.getSequenceNo(), cue.getStartMs(), cue.getEndMs(),
-                cue.getSourceText(), cue.getTranslation(), cue.getTranslationLang(), cue.getTokens());
+        return new MediaCueVo(
+                cue.getId(),
+                cue.getSequenceNo(),
+                cue.getStartMs(),
+                cue.getEndMs(),
+                cue.getSourceText(),
+                cue.getTranslation(),
+                cue.getTranslationLang(),
+                cue.getTranslationProvider(),
+                cue.getTokens()
+        );
     }
 }

@@ -43,6 +43,7 @@ Thumbs.db
 .devtools/
 .deploy-cache/
 speech-bridge/.venv/
+media-worker/.venv/
 speech-bridge/.uploads/
 speech-bridge/.wheelhouse/
 __pycache__/

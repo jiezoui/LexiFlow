@@ -39,4 +39,16 @@ class SubtitleSentenceSegmenterTest {
         assertEquals("Dr. Smith arrived.", sentences.get(0).text());
         assertEquals("He spoke clearly.", sentences.get(1).text());
     }
+
+    @Test
+    void breaksUnpunctuatedAutoCaptionsAtSilenceGaps() {
+        List<SubtitleSentenceSegmenter.SentenceCue> sentences = SubtitleSentenceSegmenter.segment(List.of(
+                new ParsedSubtitleCue(0, 2_000, "first we look at the data"),
+                new ParsedSubtitleCue(2_900, 5_000, "then we train a faster model")
+        ));
+
+        assertEquals(2, sentences.size());
+        assertEquals("first we look at the data", sentences.get(0).text());
+        assertEquals("then we train a faster model", sentences.get(1).text());
+    }
 }
